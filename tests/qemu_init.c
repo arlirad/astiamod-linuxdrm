@@ -111,6 +111,27 @@ struct drm_virtgpu_3d_wait {
     uint32_t flags;
 };
 
+struct drm_virtgpu_execbuffer_syncobj {
+    uint32_t handle;
+    uint32_t flags;
+    uint64_t point;
+};
+
+struct drm_virtgpu_execbuffer {
+    uint32_t flags;
+    uint32_t size;
+    uint64_t command;
+    uint64_t bo_handles;
+    uint32_t num_bo_handles;
+    int32_t  fence_fd;
+    uint32_t ring_idx;
+    uint32_t syncobj_stride;
+    uint32_t num_in_syncobjs;
+    uint32_t num_out_syncobjs;
+    uint64_t in_syncobjs;
+    uint64_t out_syncobjs;
+};
+
 struct drm_syncobj_create {
     uint32_t handle;
     uint32_t flags;
@@ -158,6 +179,7 @@ struct drm_syncobj_timeline_array {
 #define DRM_IOCTL_SYNCOBJ_QUERY _IOWR('d', 0xCB, struct drm_syncobj_timeline_array)
 #define DRM_IOCTL_SYNCOBJ_TIMELINE_SIGNAL \
     _IOWR('d', 0xCD, struct drm_syncobj_timeline_array)
+#define DRM_IOCTL_VIRTGPU_EXECBUFFER _IOWR('d', 0x42, struct drm_virtgpu_execbuffer)
 #define DRM_IOCTL_VIRTGPU_GETPARAM _IOWR('d', 0x43, struct drm_virtgpu_getparam)
 #define DRM_IOCTL_VIRTGPU_RESOURCE_INFO _IOWR('d', 0x45, struct drm_virtgpu_resource_info)
 #define DRM_IOCTL_VIRTGPU_WAIT _IOWR('d', 0x48, struct drm_virtgpu_3d_wait)
@@ -419,6 +441,47 @@ int main(void) {
 
             if (ioctl(fd, DRM_IOCTL_VIRTGPU_CONTEXT_INIT, &ctx) != -1 || errno != EEXIST)
                 return fail("VIRTGPU_CONTEXT_INIT duplicate", errno);
+
+            struct drm_syncobj_create exec_sync = {};
+
+            if (ioctl(fd, DRM_IOCTL_SYNCOBJ_CREATE, &exec_sync) != 0 ||
+                exec_sync.handle == 0)
+                return fail("SYNCOBJ_CREATE for execbuffer", errno);
+
+            struct drm_virtgpu_execbuffer_syncobj exec_out = {};
+
+            exec_out.handle = exec_sync.handle;
+            exec_out.point  = 11;
+
+            struct drm_virtgpu_execbuffer exec = {};
+
+            exec.flags            = 4; // RING_IDX
+            exec.ring_idx         = 0;
+            exec.syncobj_stride   = sizeof exec_out;
+            exec.num_out_syncobjs = 1;
+            exec.out_syncobjs     = (uint64_t) &exec_out;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &exec) != 0)
+                return fail("VIRTGPU_EXECBUFFER empty submit", errno);
+
+            uint32_t sync_handle = exec_sync.handle;
+            uint64_t sync_point  = 0;
+
+            struct drm_syncobj_timeline_array query = {};
+
+            query.handles       = (uint64_t) &sync_handle;
+            query.points        = (uint64_t) &sync_point;
+            query.count_handles = 1;
+
+            if (ioctl(fd, DRM_IOCTL_SYNCOBJ_QUERY, &query) != 0 || sync_point != 11)
+                return fail("EXECBUFFER out syncobj", (long) sync_point);
+
+            struct drm_syncobj_destroy exec_destroy = {};
+
+            exec_destroy.handle = exec_sync.handle;
+
+            if (ioctl(fd, DRM_IOCTL_SYNCOBJ_DESTROY, &exec_destroy) != 0)
+                return fail("SYNCOBJ_DESTROY after execbuffer", errno);
 
             struct drm_virtgpu_resource_create_blob blob = {};
 
