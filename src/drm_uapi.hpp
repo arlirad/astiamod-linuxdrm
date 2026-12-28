@@ -111,6 +111,7 @@ namespace linuxdrm::drm {
     struct mode_destroy_dumb {
         u32 handle;
     };
+
     struct get_cap {
         u64 capability;
         u64 value;

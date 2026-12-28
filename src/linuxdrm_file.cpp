@@ -44,7 +44,6 @@ namespace linuxdrm {
 
     bool gfx_backend::query_param(u32 param, u64& value) const {
         auto* device = astia::gfx::primary();
-
         if (device == nullptr)
             return false;
 
@@ -56,7 +55,6 @@ namespace linuxdrm {
             return false;
 
         auto* device = astia::gfx::primary();
-
         if (device == nullptr)
             return false;
 
@@ -124,7 +122,6 @@ namespace linuxdrm {
             return nullptr;
 
         auto* device = astia::gfx::primary();
-
         if (device == nullptr)
             return nullptr;
 
@@ -151,7 +148,6 @@ namespace linuxdrm {
             return nullptr;
 
         const u32 token = _core.token_for(handle);
-
         if (token == 0)
             return nullptr;
 

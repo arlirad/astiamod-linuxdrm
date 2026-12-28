@@ -144,7 +144,6 @@ int main(void) {
 
     unsigned char* mapped = mmap(NULL, create.size, PROT_READ | PROT_WRITE, MAP_SHARED,
                                  fd, (long) map.offset);
-
     if (mapped == MAP_FAILED)
         return fail("mmap dumb", errno);
 
@@ -158,13 +157,14 @@ int main(void) {
                   (long) map.offset);
     if (mapped == MAP_FAILED)
         return fail("mmap dumb remap", errno);
+
     if (mapped[0] != 0x5a || mapped[create.size - 1] != 0xa5)
         return fail("dumb contents did not persist", mapped[0]);
+
     if (munmap(mapped, create.size) != 0)
         return fail("munmap dumb remap", errno);
 
     const int second_fd = open("/dev/dri/renderD128", O_RDWR);
-
     if (second_fd < 0)
         return fail("open second render fd", errno);
 

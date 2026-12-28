@@ -294,6 +294,7 @@ int main() {
     check(cap_value.value == 1, "dumb buffer is advertised");
 
     cap_value.capability = linuxdrm::drm::cap_dumb_preferred_depth;
+
     check(core.ioctl(ioctl_get_cap, &cap_value, sizeof cap_value, memory) == 0,
           "GET_CAP dumb depth succeeds");
     check(cap_value.value == 32, "dumb preferred depth");
@@ -338,11 +339,13 @@ int main() {
 
     map.handle = 0;
     map.pad    = 0;
+
     check(core.ioctl(ioctl_mode_map_dumb, &map, sizeof map, memory) == -2,
           "map dumb rejects unknown handle");
 
     map.pad    = 1;
     map.handle = create.handle;
+
     check(core.ioctl(ioctl_mode_map_dumb, &map, sizeof map, memory) == -2,
           "map dumb rejects nonzero pad");
 
@@ -375,16 +378,19 @@ int main() {
     check(backend.destroyed == 2, "destroy dumb destroys backend object");
 
     create.width = 0;
+
     check(core.ioctl(ioctl_mode_create_dumb, &create, sizeof create, memory) == -22,
           "create dumb rejects zero width");
 
     create.width = 7;
     create.bpp   = 16;
+
     check(core.ioctl(ioctl_mode_create_dumb, &create, sizeof create, memory) == -22,
           "create dumb rejects unsupported bpp");
 
     create.bpp   = 32;
     create.flags = 1;
+
     check(core.ioctl(ioctl_mode_create_dumb, &create, sizeof create, memory) == -22,
           "create dumb rejects flags");
 

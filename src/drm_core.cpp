@@ -233,6 +233,7 @@ namespace linuxdrm {
                 return error_inval;
 
             drm_object_desc desc{};
+
             desc.width  = request->width;
             desc.height = request->height;
             desc.bpp    = request->bpp;
@@ -245,7 +246,6 @@ namespace linuxdrm {
                 return error_nomem;
 
             const u32 handle = handles_.insert_new(info.token);
-
             if (handle == 0) {
                 _backend.destroy_object(info.token);
 
