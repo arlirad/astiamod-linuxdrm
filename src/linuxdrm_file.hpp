@@ -24,6 +24,8 @@ namespace linuxdrm {
 
         astia::fs::file_mode mode() const override;
 
+        astia::mm::shptr<astia::fs::file> open_instance(astia::u32 flags) override;
+
         astia::core::task<astia::i64> ioctl(astia::u64 request, void* argp,
                                             astia::usz           size,
                                             astia::core::cltoken token) override;
