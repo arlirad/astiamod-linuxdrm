@@ -2,13 +2,14 @@
 
 namespace linuxdrm {
     namespace {
-        constexpr i64 error_fault = -14; // -EFAULT
-        constexpr i64 error_inval = -22; // -EINVAL
-        constexpr i64 error_notty = -25; // -ENOTTY
-        constexpr i64 error_noent = -2;  // -ENOENT
-        constexpr i64 error_nomem = -12; // -ENOMEM
-        constexpr i64 error_nospc = -28; // -ENOSPC
-        constexpr i64 error_nosys = -38; // -ENOSYS
+        constexpr i64 error_fault  = -14; // -EFAULT
+        constexpr i64 error_inval  = -22; // -EINVAL
+        constexpr i64 error_notty  = -25; // -ENOTTY
+        constexpr i64 error_noent  = -2;  // -ENOENT
+        constexpr i64 error_nomem  = -12; // -ENOMEM
+        constexpr i64 error_exists = -17; // -EEXIST
+        constexpr i64 error_nospc  = -28; // -ENOSPC
+        constexpr i64 error_nosys  = -38; // -ENOSYS
 
         usize text_length(const char* text) {
             usize length = 0;
@@ -132,6 +133,30 @@ namespace linuxdrm {
             layout = {sizeof(drm::virtgpu_get_caps), true, true};
 
             return true;
+        case drm::ioctl_virtgpu_map:
+            layout = {sizeof(drm::virtgpu_map), true, true};
+
+            return true;
+        case drm::ioctl_virtgpu_resource_info:
+            layout = {sizeof(drm::virtgpu_resource_info), true, true};
+
+            return true;
+        case drm::ioctl_virtgpu_wait:
+            layout = {sizeof(drm::virtgpu_3d_wait), true, true};
+
+            return true;
+        case drm::ioctl_virtgpu_resource_create_blob:
+            layout = {sizeof(drm::virtgpu_resource_create_blob), true, true};
+
+            return true;
+        case drm::ioctl_virtgpu_context_init:
+            layout = {sizeof(drm::virtgpu_context_init), true, true};
+
+            return true;
+        case drm::ioctl_virtgpu_execbuffer:
+            layout = {sizeof(drm::virtgpu_execbuffer), true, true};
+
+            return true;
         default:
             return false;
         }
@@ -160,8 +185,8 @@ namespace linuxdrm {
             const drm_identity identity = _backend.identity();
             const char* name = identity.driver != nullptr ? identity.driver : "linuxdrm";
 
-            version->version_major      = 1;
-            version->version_minor      = 0;
+            version->version_major      = 0;
+            version->version_minor      = 1;
             version->version_patchlevel = 0;
 
             if (!copy_string_field(user, version->name, version->name_len, name) ||
@@ -354,6 +379,308 @@ namespace linuxdrm {
                 return error_fault;
 
             return 0;
+        }
+
+        case drm::ioctl_virtgpu_map: {
+            if (size != sizeof(drm::virtgpu_map))
+                return error_inval;
+
+            auto* args = static_cast<drm::virtgpu_map*>(argp);
+
+            if (args->pad != 0 || token_for(args->handle) == 0)
+                return error_noent;
+
+            args->offset = mmap_offset_for(args->handle);
+
+            return 0;
+        }
+
+        case drm::ioctl_virtgpu_resource_info: {
+            if (size != sizeof(drm::virtgpu_resource_info))
+                return error_inval;
+
+            auto* args = static_cast<drm::virtgpu_resource_info*>(argp);
+
+            const u32 token = token_for(args->bo_handle);
+
+            if (token == 0)
+                return error_noent;
+
+            drm_object_info info{};
+
+            if (!_backend.object_info(token, info))
+                return error_inval;
+
+            args->res_handle = info.resource_id;
+            args->size       = static_cast<u32>(info.size);
+            args->blob_mem   = info.memory;
+
+            return 0;
+        }
+
+        case drm::ioctl_virtgpu_wait: {
+            if (size != sizeof(drm::virtgpu_3d_wait))
+                return error_inval;
+
+            auto* args = static_cast<drm::virtgpu_3d_wait*>(argp);
+
+            if ((args->flags & ~drm::wait_nowait) != 0)
+                return error_inval;
+
+            if (token_for(args->handle) == 0)
+                return error_noent;
+
+            return 0;
+        }
+
+        case drm::ioctl_virtgpu_context_init: {
+            if (size != sizeof(drm::virtgpu_context_init))
+                return error_inval;
+
+            auto* args = static_cast<drm::virtgpu_context_init*>(argp);
+
+            u64 support = 0;
+
+            if (!_backend.query_param(static_cast<u32>(drm::param_context_init),
+                                      support) ||
+                support == 0)
+                return error_inval;
+
+            if (!_backend.query_param(static_cast<u32>(drm::param_3d_features),
+                                      support) ||
+                support == 0)
+                return error_inval;
+
+            if (args->num_params > 4)
+                return error_inval;
+
+            if (args->num_params != 0 && args->ctx_set_params == 0)
+                return error_fault;
+
+            drm_context_desc desc{};
+
+            bool seen[4]{};
+            u64  capset_mask = 0;
+            bool has_capsets = _backend.query_param(
+                static_cast<u32>(drm::param_supported_capsets), capset_mask);
+
+            for (u32 index = 0; index < args->num_params; ++index) {
+                drm::virtgpu_context_set_param param{};
+
+                if (!user.copy_in(args->ctx_set_params +
+                                      static_cast<u64>(index) * sizeof(param),
+                                  &param, sizeof param))
+                    return error_fault;
+
+                switch (param.param) {
+                case drm::ctx_param_capset_id:
+                    if (seen[0])
+                        return error_inval;
+
+                    seen[0] = true;
+
+                    if (param.value >= 64 || !has_capsets ||
+                        (capset_mask & (u64{1} << param.value)) == 0)
+                        return error_inval;
+
+                    desc.capset = static_cast<u32>(param.value);
+
+                    break;
+                case drm::ctx_param_num_rings:
+                    if (seen[1] || param.value > 64)
+                        return error_inval;
+
+                    seen[1] = true;
+
+                    break;
+                case drm::ctx_param_poll_rings_mask:
+                    if (seen[2])
+                        return error_inval;
+
+                    seen[2] = true;
+
+                    break;
+                case drm::ctx_param_debug_name: {
+                    if (seen[3] || param.value == 0)
+                        return error_inval;
+
+                    seen[3] = true;
+
+                    u32 at = 0;
+
+                    while (at < sizeof(desc.name) - 1) {
+                        char c = 0;
+
+                        if (!user.copy_in(param.value + at, &c, 1))
+                            return error_fault;
+
+                        if (c == 0)
+                            break;
+
+                        desc.name[at++] = c;
+                    }
+
+                    desc.name[at] = 0;
+
+                    break;
+                }
+                default:
+                    return error_inval;
+                }
+            }
+
+            if (_context_created)
+                return error_exists;
+
+            if (!_backend.create_context(desc))
+                return error_inval;
+
+            _context_created = true;
+
+            return 0;
+        }
+
+        case drm::ioctl_virtgpu_resource_create_blob: {
+            if (size != sizeof(drm::virtgpu_resource_create_blob))
+                return error_inval;
+
+            auto* args = static_cast<drm::virtgpu_resource_create_blob*>(argp);
+
+            if (args->pad != 0 || args->pad2 != 0 || args->size == 0)
+                return error_inval;
+
+            if ((args->blob_flags &
+                 ~(drm::blob_flag_use_mappable | drm::blob_flag_use_shareable |
+                   drm::blob_flag_use_cross_device)) != 0)
+                return error_inval;
+
+            if ((args->blob_hints & ~drm::blob_flag_hint_defer_mapping) != 0)
+                return error_inval;
+
+            if (args->blob_mem < drm::blob_mem_guest ||
+                args->blob_mem > drm::blob_mem_guest_vram)
+                return error_inval;
+
+            const bool guest_memory = args->blob_mem == drm::blob_mem_guest ||
+                                      args->blob_mem == drm::blob_mem_guest_vram;
+            if (guest_memory) {
+                if (args->blob_id != 0 || args->cmd_size != 0)
+                    return error_inval;
+            }
+            else if ((args->cmd_size & 3u) != 0) {
+                return error_inval;
+            }
+
+            u64 value = 0;
+
+            if (!_backend.query_param(static_cast<u32>(drm::param_resource_blob),
+                                      value) ||
+                value == 0)
+                return error_inval;
+
+            if ((args->blob_flags & drm::blob_flag_use_cross_device) != 0) {
+                if (!_backend.query_param(static_cast<u32>(drm::param_cross_device),
+                                          value) ||
+                    value == 0)
+                    return error_inval;
+            }
+
+            if (!guest_memory) {
+                if (!_backend.query_param(static_cast<u32>(drm::param_3d_features),
+                                          value) ||
+                    value == 0)
+                    return error_inval;
+            }
+
+            if (args->cmd_size != 0) {
+                if (args->cmd == 0)
+                    return error_fault;
+
+                drm_submit_desc command{};
+
+                command.command_address = args->cmd;
+                command.command_size    = args->cmd_size;
+
+                const i64 submitted = _backend.submit(command, user);
+
+                if (submitted != 0)
+                    return submitted;
+            }
+
+            drm_blob_desc desc{};
+
+            desc.memory       = args->blob_mem;
+            desc.flags        = args->blob_flags;
+            desc.size         = args->size;
+            desc.blob_id_low  = static_cast<u32>(args->blob_id);
+            desc.blob_id_high = static_cast<u32>(args->blob_id >> 32);
+
+            drm_object_info info{};
+
+            if (!_backend.create_blob(desc, info) || info.token == 0)
+                return error_nomem;
+
+            const u32 handle = handles_.insert_new(info.token);
+            if (handle == 0) {
+                _backend.destroy_object(info.token);
+
+                return error_nospc;
+            }
+
+            args->bo_handle  = handle;
+            args->res_handle = info.resource_id;
+
+            return 0;
+        }
+
+        case drm::ioctl_virtgpu_execbuffer: {
+            if (size != sizeof(drm::virtgpu_execbuffer))
+                return error_inval;
+
+            auto* args = static_cast<drm::virtgpu_execbuffer*>(argp);
+
+            if ((args->flags & ~(drm::execbuf_ring_idx | drm::execbuf_fence_fd_in |
+                                 drm::execbuf_fence_fd_out)) != 0)
+                return error_inval;
+
+            if ((args->flags & (drm::execbuf_fence_fd_in | drm::execbuf_fence_fd_out)) !=
+                0)
+                return error_inval;
+
+            if (args->num_in_syncobjs != 0 || args->num_out_syncobjs != 0)
+                return error_inval;
+
+            if ((args->flags & drm::execbuf_ring_idx) != 0 && args->ring_idx > 64)
+                return error_inval;
+
+            if (args->size > 0x100000 || (args->size != 0 && args->command == 0))
+                return error_inval;
+
+            if (args->num_bo_handles > 4096)
+                return error_inval;
+
+            if (args->num_bo_handles != 0 && args->bo_handles == 0)
+                return error_fault;
+
+            for (u32 index = 0; index < args->num_bo_handles; ++index) {
+                u32 handle = 0;
+
+                if (!user.copy_in(args->bo_handles +
+                                      static_cast<u64>(index) * sizeof(handle),
+                                  &handle, sizeof handle))
+                    return error_fault;
+
+                if (token_for(handle) == 0)
+                    return error_noent;
+            }
+
+            drm_submit_desc submit{};
+
+            submit.command_address = args->command;
+            submit.command_size    = args->size;
+            submit.ring_idx        = args->ring_idx;
+
+            return _backend.submit(submit, user);
         }
 
         default:

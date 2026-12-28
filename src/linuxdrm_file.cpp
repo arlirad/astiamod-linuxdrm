@@ -44,6 +44,20 @@ namespace linuxdrm {
     }
 
     gfx_backend::~gfx_backend() {
+        for (object_slot& slot : _objects) {
+            if (slot.kind != slot_kind::none && slot.token != 0)
+                destroy_object(slot.token);
+        }
+
+        auto* device = astia::gfx::primary();
+        if (device != nullptr) {
+            if (_last_fence != 0)
+                device->destroy_gpu_fence(_last_fence);
+
+            if (_context != 0)
+                device->destroy_gpu_context(_context);
+        }
+
         if (_capset_buffer != nullptr)
             astia::mm::heap::free(_capset_buffer);
     }
@@ -81,8 +95,20 @@ namespace linuxdrm {
             key = astia::gfx::gpu_param::explicit_debug_name;
             break;
         case drm::param_blob_alignment:
-            key = astia::gfx::gpu_param::blob_alignment;
-            break;
+            if (device->gpu_query_param(astia::gfx::gpu_param::blob_alignment, value))
+                return true;
+
+            // With no host-visible window, Mesa (Venus) reads this parameter
+            // as the downstream guest-VRAM capability marker instead of an
+            // alignment query.
+            if (device->gpu_query_param(astia::gfx::gpu_param::resource_blob, value) &&
+                value != 0) {
+                value = 1;
+
+                return true;
+            }
+
+            return false;
         default:
             return false;
         }
@@ -176,6 +202,49 @@ namespace linuxdrm {
         return _capset_buffer;
     }
 
+    bool gfx_backend::ensure_context() {
+        if (_context != 0)
+            return true;
+
+        auto* device = astia::gfx::primary();
+        if (device == nullptr)
+            return false;
+
+        astia::gfx::gpu_context_desc desc{};
+
+        _context = device->create_gpu_context(desc);
+
+        return _context != 0;
+    }
+
+    bool gfx_backend::create_context(const drm_context_desc& desc) {
+        if (_context != 0)
+            return false;
+
+        auto* device = astia::gfx::primary();
+        if (device == nullptr)
+            return false;
+
+        astia::gfx::gpu_context_desc context{};
+
+        context.capset = desc.capset;
+
+        usize length = 0;
+
+        while (length + 1 < sizeof(desc.name) && desc.name[length] != '\0') {
+            ++length;
+        }
+
+        if (length != 0) {
+            context.params      = desc.name;
+            context.params_size = length;
+        }
+
+        _context = device->create_gpu_context(context);
+
+        return _context != 0;
+    }
+
     bool gfx_backend::create_dumb(const drm_object_desc& desc, drm_object_info& out) {
         if (desc.width == 0 || desc.height == 0 || desc.bpp != 32)
             return false;
@@ -187,7 +256,7 @@ namespace linuxdrm {
         u32 slot_index = max_objects;
 
         for (u32 index = 0; index < max_objects; ++index) {
-            if (!_objects[index].used) {
+            if (_objects[index].kind == slot_kind::none) {
                 slot_index = index;
 
                 break;
@@ -213,45 +282,241 @@ namespace linuxdrm {
 
         object_slot& slot = _objects[slot_index];
 
-        slot.used    = true;
+        slot.kind    = slot_kind::surface;
         slot.token   = slot_index + 1;
         slot.surface = static_cast<astia::gfx::surface&&>(created.value);
 
-        out.token = slot.token;
-        out.pitch = slot.surface.info().pitch;
-        out.size  = slot.surface.info().size;
+        out.token       = slot.token;
+        out.pitch       = slot.surface.info().pitch;
+        out.size        = slot.surface.info().size;
+        out.resource_id = 0;
+        out.memory      = 0;
 
         return true;
     }
 
+    bool gfx_backend::create_blob(const drm_blob_desc& desc, drm_object_info& out) {
+        auto* device = astia::gfx::primary();
+        if (device == nullptr)
+            return false;
+
+        u64 three_d = 0;
+
+        if (!device->gpu_query_param(astia::gfx::gpu_param::three_d, three_d))
+            three_d = 0;
+
+        if (three_d != 0 && !ensure_context())
+            return false;
+
+        astia::gfx::gpu_object_desc object{};
+
+        object.size    = desc.size;
+        object.context = _context;
+        object.blob_id = static_cast<u64>(desc.blob_id_low) |
+                         (static_cast<u64>(desc.blob_id_high) << 32);
+
+        switch (desc.memory) {
+        case drm::blob_mem_guest:
+        case drm::blob_mem_guest_vram:
+            object.memory = astia::gfx::gpu_object_memory::guest;
+            break;
+        case drm::blob_mem_host3d:
+            object.memory = astia::gfx::gpu_object_memory::host;
+            break;
+        case drm::blob_mem_host3d_guest:
+            object.memory = astia::gfx::gpu_object_memory::host_guest;
+            break;
+        default:
+            return false;
+        }
+
+        u32 flags = 0;
+
+        if ((desc.flags & drm::blob_flag_use_mappable) != 0)
+            flags |= static_cast<u32>(astia::gfx::gpu_object_flag::mappable);
+
+        if ((desc.flags & drm::blob_flag_use_shareable) != 0)
+            flags |= static_cast<u32>(astia::gfx::gpu_object_flag::shareable);
+
+        if ((desc.flags & drm::blob_flag_use_cross_device) != 0)
+            flags |= static_cast<u32>(astia::gfx::gpu_object_flag::cross_device);
+
+        object.flags = flags;
+
+        astia::gfx::gpu_object_info created{};
+
+        if (!device->create_gpu_object(object, created) || created.handle == 0)
+            return false;
+
+        u32 slot_index = max_objects;
+
+        for (u32 index = 0; index < max_objects; ++index) {
+            if (_objects[index].kind == slot_kind::none) {
+                slot_index = index;
+
+                break;
+            }
+        }
+
+        if (slot_index == max_objects) {
+            device->destroy_gpu_object(created.handle);
+
+            return false;
+        }
+
+        object_slot& slot = _objects[slot_index];
+
+        slot.kind        = slot_kind::gpu;
+        slot.token       = slot_index + 1;
+        slot.resource_id = created.resource_id;
+        slot.memory      = desc.memory;
+        slot.size        = created.size;
+        slot.gpu_handle  = created.handle;
+
+        out.token       = slot.token;
+        out.pitch       = 0;
+        out.resource_id = slot.resource_id;
+        out.memory      = slot.memory;
+        out.size        = slot.size;
+
+        return true;
+    }
+
+    bool gfx_backend::object_info(u32 token, drm_object_info& out) const {
+        if (token == 0)
+            return false;
+
+        for (const object_slot& slot : _objects) {
+            if (slot.kind == slot_kind::none || slot.token != token)
+                continue;
+
+            out.token       = slot.token;
+            out.resource_id = slot.resource_id;
+            out.memory      = slot.memory;
+
+            if (slot.kind == slot_kind::surface) {
+                out.pitch = slot.surface.info().pitch;
+                out.size  = slot.surface.info().size;
+            }
+            else {
+                out.pitch = 0;
+                out.size  = slot.size;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
     void gfx_backend::destroy_object(u32 token) {
-        if (token == 0 || token > max_objects)
+        if (token == 0)
             return;
 
-        object_slot& slot = _objects[token - 1];
+        for (object_slot& slot : _objects) {
+            if (slot.kind == slot_kind::none || slot.token != token)
+                continue;
 
-        if (!slot.used || slot.token != token)
+            if (slot.kind == slot_kind::gpu) {
+                auto* device = astia::gfx::primary();
+
+                if (device != nullptr && slot.gpu_handle != 0)
+                    device->destroy_gpu_object(slot.gpu_handle);
+            }
+
+            slot = object_slot{};
+
             return;
+        }
+    }
 
-        slot.used    = false;
-        slot.token   = 0;
-        slot.surface = astia::gfx::surface{};
+    i64 gfx_backend::submit(const drm_submit_desc& desc, const drm_user_memory& user) {
+        auto* device = astia::gfx::primary();
+        if (device == nullptr)
+            return -5;
+
+        if (desc.command_size > 0x100000)
+            return -22;
+
+        u8*   command       = nullptr;
+        usize command_bytes = desc.command_size;
+
+        if (command_bytes != 0) {
+            auto allocated = astia::mm::heap::alloc(command_bytes);
+            if (!allocated)
+                return -12;
+
+            command = allocated.value;
+
+            if (!user.copy_in(desc.command_address, command, command_bytes)) {
+                astia::mm::heap::free(command);
+
+                return -14;
+            }
+        }
+
+        if (_context == 0 && !ensure_context()) {
+            if (command != nullptr)
+                astia::mm::heap::free(command);
+
+            return -5;
+        }
+
+        astia::gfx::gpu_submit submit{};
+
+        submit.context       = _context;
+        submit.flags         = 0;
+        submit.ring_idx      = desc.ring_idx;
+        submit.commands      = command;
+        submit.command_bytes = command_bytes;
+
+        u32  fence = 0;
+        bool ok    = device->submit_gpu(submit, fence);
+
+        if (command != nullptr)
+            astia::mm::heap::free(command);
+
+        if (!ok)
+            return -5;
+
+        if (_last_fence != 0) {
+            device->destroy_gpu_fence(_last_fence);
+
+            _last_fence = 0;
+        }
+
+        _last_fence = fence;
+
+        return 0;
     }
 
     astia::mm::phys_region* gfx_backend::region_for(u32 token, u64& region_offset) {
-        if (token == 0 || token > max_objects)
+        if (token == 0)
             return nullptr;
 
-        object_slot& slot = _objects[token - 1];
+        object_slot* found = nullptr;
 
-        if (!slot.used || slot.token != token)
+        for (object_slot& slot : _objects) {
+            if (slot.kind != slot_kind::none && slot.token == token) {
+                found = &slot;
+
+                break;
+            }
+        }
+
+        if (found == nullptr)
             return nullptr;
 
         auto* device = astia::gfx::primary();
         if (device == nullptr)
             return nullptr;
 
-        astia::mm::phys_region* region = device->surface_region(slot.surface.handle());
+        astia::mm::phys_region* region = nullptr;
+
+        if (found->kind == slot_kind::surface)
+            region = device->surface_region(found->surface.handle());
+        else if (found->kind == slot_kind::gpu)
+            region = device->gpu_object_region(found->gpu_handle);
 
         if (region == nullptr || !region->retain_ref())
             return nullptr;
