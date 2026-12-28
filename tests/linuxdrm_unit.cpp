@@ -1,17 +1,27 @@
-#include "drm_uapi.hpp"
+#include "drm_core.hpp"
 #include "handle_map.hpp"
 
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
+using linuxdrm::drm_backend;
+using linuxdrm::drm_core;
+using linuxdrm::drm_identity;
+using linuxdrm::drm_layout;
+using linuxdrm::drm_user_memory;
 using linuxdrm::handle_map;
+using linuxdrm::drm::get_cap;
 using linuxdrm::drm::ioc_dir;
 using linuxdrm::drm::ioc_nr;
 using linuxdrm::drm::ioc_read;
 using linuxdrm::drm::ioc_size;
 using linuxdrm::drm::ioc_type;
 using linuxdrm::drm::ioc_write;
+using linuxdrm::drm::ioctl_get_cap;
+using linuxdrm::drm::ioctl_get_unique;
 using linuxdrm::drm::ioctl_version;
+using linuxdrm::drm::unique;
 using linuxdrm::drm::version;
 
 namespace {
@@ -24,38 +34,225 @@ namespace {
         printf("FAIL: %s\n", what);
         ++failures;
     }
+
+    class fake_backend final : public drm_backend {
+        public:
+        drm_identity info{};
+
+        drm_identity identity() const override {
+            return info;
+        }
+
+        bool query_param(linuxdrm::u32, linuxdrm::u64&) const override {
+            return false;
+        }
+    };
+
+    class fake_memory final : public drm_user_memory {
+        public:
+        bool copy_in(linuxdrm::u64 address, void* destination,
+                     linuxdrm::usize bytes) const override {
+            (void) address;
+            (void) destination;
+            (void) bytes;
+
+            return false;
+        }
+
+        bool copy_out(linuxdrm::u64 address, const void* source,
+                      linuxdrm::usize bytes) const override {
+            if (address < 0x1000 || source == nullptr)
+                return false;
+
+            memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(address)), source,
+                   bytes);
+
+            return true;
+        }
+    };
+
+    struct field {
+        char   buffer[64]{};
+        size_t length = 0;
+    };
+
+    void bind(version& value, field& name, field& date, field& desc,
+              size_t name_capacity = 64, size_t date_capacity = 64,
+              size_t desc_capacity = 64) {
+        value.name_len = name_capacity;
+        value.name     = name.buffer;
+        value.date_len = date_capacity;
+        value.date     = date.buffer;
+        value.desc_len = desc_capacity;
+        value.desc     = desc.buffer;
+
+        name.length = name_capacity;
+        date.length = date_capacity;
+        desc.length = desc_capacity;
+    }
 } // namespace
 
 int main() {
     check(ioctl_version == 0xC0406400u, "DRM_IOCTL_VERSION encoding");
+    check(ioctl_get_unique == 0xC0106401u, "DRM_IOCTL_GET_UNIQUE encoding");
+    check(ioctl_get_cap == 0xC010640Cu, "DRM_IOCTL_GET_CAP encoding");
     check(ioc_dir(ioctl_version) == (ioc_read | ioc_write), "VERSION is read-write");
     check(ioc_type(ioctl_version) == 'd', "VERSION uses the DRM ioctl type");
     check(ioc_nr(ioctl_version) == 0, "VERSION is command 0");
     check(ioc_size(ioctl_version) == 64, "VERSION struct size");
     check(sizeof(version) == 64, "version layout size");
+    check(sizeof(unique) == 16, "unique layout size");
+    check(sizeof(get_cap) == 16, "get_cap layout size");
 
     handle_map<4> handles;
-    uint64_t      value = 0;
+    linuxdrm::u64 handle_value = 0;
 
     check(handles.count() == 0, "empty table");
-    check(!handles.find(0, value), "zero handle is invalid");
-
+    check(!handles.find(0, handle_value), "zero handle is invalid");
     check(handles.insert(2, 0x200), "insert explicit handle");
     check(!handles.insert(2, 0x300), "duplicate handle rejected");
     check(!handles.insert(0, 0x400), "zero handle rejected");
     check(!handles.insert(5, 0x500), "out of range handle rejected");
-    check(handles.find(2, value) && value == 0x200, "lookup handle");
-
+    check(handles.find(2, handle_value) && handle_value == 0x200, "lookup handle");
     check(handles.insert_new(0x100) == 1, "lowest free handle reused");
     check(handles.insert_new(0x300) == 3, "next free handle");
     check(handles.insert_new(0x400) == 4, "last free handle");
     check(handles.insert_new(0x500) == 0, "full table rejects insert");
     check(handles.count() == 4, "count after fills");
-
     check(handles.erase(2), "erase occupied handle");
     check(!handles.erase(2), "erase empty handle rejected");
-    check(!handles.find(2, value), "erased handle not found");
+    check(!handles.find(2, handle_value), "erased handle not found");
     check(handles.insert_new(0x600) == 2, "freed slot reused");
+
+    fake_backend backend{};
+
+    backend.info.driver     = "fake-gpu";
+    backend.info.pci_vendor = 0x8086;
+    backend.info.pci_device = 0x1234;
+
+    drm_core    core{backend};
+    fake_memory memory{};
+
+    drm_layout layout{};
+
+    check(core.ioctl_layout(ioctl_version, layout), "VERSION has a layout");
+    check(layout.size == sizeof(version) && layout.input && layout.output,
+          "VERSION layout is 64-byte read-write");
+    check(core.ioctl_layout(ioctl_get_unique, layout), "GET_UNIQUE has a layout");
+    check(layout.size == sizeof(unique) && layout.input && layout.output,
+          "GET_UNIQUE layout is 16-byte read-write");
+    check(core.ioctl_layout(ioctl_get_cap, layout), "GET_CAP has a layout");
+    check(layout.size == sizeof(get_cap) && layout.input && layout.output,
+          "GET_CAP layout is 16-byte read-write");
+    check(!core.ioctl_layout(0xDEADBEEF, layout), "unknown request has no layout");
+
+    version version_value{};
+    field   name{};
+    field   date{};
+    field   desc{};
+
+    bind(version_value, name, date, desc);
+
+    check(core.ioctl(ioctl_version, &version_value, sizeof version_value, memory) == 0,
+          "VERSION succeeds");
+    check(version_value.version_major == 1 && version_value.version_minor == 0 &&
+              version_value.version_patchlevel == 0,
+          "VERSION reports 1.0.0");
+    check(strcmp(name.buffer, "fake-gpu") == 0, "VERSION returns backend driver name");
+    check(strcmp(date.buffer, "20261228") == 0, "VERSION date");
+    check(strcmp(desc.buffer, "Astia linuxdrm front end") == 0, "VERSION desc");
+    check(version_value.name_len == 8 && version_value.date_len == 8 &&
+              version_value.desc_len == 24,
+          "VERSION reports string lengths");
+
+    version query{};
+    field   no_name{};
+    field   no_date{};
+    field   no_desc{};
+
+    bind(query, no_name, no_date, no_desc, 0, 0, 0);
+
+    check(core.ioctl(ioctl_version, &query, sizeof query, memory) == 0,
+          "VERSION length query succeeds");
+    check(query.name_len == 8 && query.date_len == 8 && query.desc_len == 24,
+          "VERSION length query returns lengths");
+
+    version truncated{};
+    field   small{};
+    field   small_date{};
+    field   small_desc{};
+
+    bind(truncated, small, small_date, small_desc, 4, 4, 4);
+
+    check(core.ioctl(ioctl_version, &truncated, sizeof truncated, memory) == 0,
+          "VERSION truncates small buffers");
+    check(small.length == 4, "small buffer length updated");
+    check(memcmp(small.buffer, "fake", 4) == 0, "small buffer truncated copy");
+    check(truncated.name_len == 8, "truncated field reports full length");
+
+    version bad_pointer{};
+    field   bad_name{};
+    field   bad_date{};
+    field   bad_desc{};
+
+    bind(bad_pointer, bad_name, bad_date, bad_desc);
+
+    bad_pointer.name = nullptr;
+
+    check(core.ioctl(ioctl_version, &bad_pointer, sizeof bad_pointer, memory) == -14,
+          "VERSION rejects null pointer with nonzero length");
+
+    check(core.ioctl(ioctl_version, nullptr, sizeof(version), memory) == -22,
+          "VERSION rejects null argument");
+    check(core.ioctl(ioctl_version, &version_value, sizeof(version) - 1, memory) == -22,
+          "VERSION rejects wrong size");
+
+    unique unique_value{};
+
+    char unique_buffer[32]{};
+
+    unique_value.unique_len = sizeof unique_buffer;
+    unique_value.unique     = unique_buffer;
+
+    check(core.ioctl(ioctl_get_unique, &unique_value, sizeof unique_value, memory) == 0,
+          "GET_UNIQUE succeeds");
+    check(strcmp(unique_buffer, "pci:8086:1234") == 0, "GET_UNIQUE formats PCI id");
+    check(unique_value.unique_len == 13, "GET_UNIQUE returns length");
+
+    backend.info.pci_vendor = 0;
+    backend.info.pci_device = 0;
+
+    memset(unique_buffer, 0, sizeof unique_buffer);
+
+    unique_value.unique_len = sizeof unique_buffer;
+    unique_value.unique     = unique_buffer;
+
+    check(core.ioctl(ioctl_get_unique, &unique_value, sizeof unique_value, memory) == 0,
+          "GET_UNIQUE without PCI succeeds");
+    check(strcmp(unique_buffer, "platform:astia") == 0,
+          "GET_UNIQUE falls back to platform");
+
+    get_cap cap_value{};
+
+    cap_value.capability = linuxdrm::drm::cap_dumb_buffer;
+
+    check(core.ioctl(ioctl_get_cap, &cap_value, sizeof cap_value, memory) == 0,
+          "GET_CAP dumb buffer succeeds");
+    check(cap_value.value == 0, "dumb buffer is not advertised");
+
+    cap_value.capability = linuxdrm::drm::cap_timestamp_monotonic;
+
+    check(core.ioctl(ioctl_get_cap, &cap_value, sizeof cap_value, memory) == 0,
+          "GET_CAP timestamp monotonic succeeds");
+    check(cap_value.value == 1, "monotonic timestamps are advertised");
+
+    cap_value.capability = 0x99;
+
+    check(core.ioctl(ioctl_get_cap, &cap_value, sizeof cap_value, memory) == -22,
+          "GET_CAP rejects unknown capability");
+
+    check(core.ioctl(0xDEADBEEF, &cap_value, sizeof cap_value, memory) == -25,
+          "unknown request returns ENOTTY");
 
     if (failures != 0) {
         printf("linuxdrm unit: %d failure(s)\n", failures);

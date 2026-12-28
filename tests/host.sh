@@ -13,6 +13,7 @@ mkdir -p "$build"
 "$cxx" -std=c++20 -Wall -Wextra -Werror -pedantic $cxxflags \
     -I"$root/src" \
     "$root/tests/linuxdrm_unit.cpp" \
+    "$root/src/drm_core.cpp" \
     -o "$build/linuxdrm-unit"
 
 "$build/linuxdrm-unit"

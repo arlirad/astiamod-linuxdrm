@@ -4,18 +4,27 @@ get_filename_component(ASTIA_LINUXDRM_SOURCE_DIR
         "${CMAKE_CURRENT_SOURCE_DIR}/../src" ABSOLUTE)
 
 set(ASTIA_LINUXDRM_SOURCES
-        module_main.cpp)
+        module_main.cpp
+        drm_core.cpp
+        linuxdrm_file.cpp)
 
 set(ASTIA_LINUXDRM_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/common.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/cancellation.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/error.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/contracts.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/device_node.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/file.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/gfx/device.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/log.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp)
 
 set(ASTIA_LINUXDRM_LOCAL_HEADERS
+        ${ASTIA_LINUXDRM_SOURCE_DIR}/drm_core.hpp
         ${ASTIA_LINUXDRM_SOURCE_DIR}/drm_uapi.hpp
         ${ASTIA_LINUXDRM_SOURCE_DIR}/handle_map.hpp
+        ${ASTIA_LINUXDRM_SOURCE_DIR}/linuxdrm_file.hpp
         ${ASTIA_LINUXDRM_SOURCE_DIR}/module.hpp)
 
 set(ASTIA_LINUXDRM_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/linuxdrm.km)
@@ -62,6 +71,7 @@ astia_add_host_unit(
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -I${ASTIA_LINUXDRM_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../tests/linuxdrm_unit.cpp
+                ${ASTIA_LINUXDRM_SOURCE_DIR}/drm_core.cpp
         DEPENDS ${ASTIA_LINUXDRM_LOCAL_HEADERS})
 add_custom_target(linuxdrm_unit_target ALL DEPENDS ${ASTIA_LINUXDRM_UNIT})
 

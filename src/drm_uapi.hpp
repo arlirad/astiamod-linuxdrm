@@ -7,8 +7,11 @@
 
 namespace linuxdrm::drm {
     using i32   = __INT32_TYPE__;
+    using i64   = long long;
+    using u8    = __UINT8_TYPE__;
+    using u16   = __UINT16_TYPE__;
     using u32   = __UINT32_TYPE__;
-    using u64   = __UINT64_TYPE__;
+    using u64   = unsigned long long;
     using usize = __SIZE_TYPE__;
 
     constexpr u32 ioctl_base = 'd';
@@ -79,16 +82,46 @@ namespace linuxdrm::drm {
         char* desc;
     };
 
+    struct unique {
+        usize unique_len;
+        char* unique;
+    };
+
+    struct get_cap {
+        u64 capability;
+        u64 value;
+    };
+
     static_assert(sizeof(version) == 64);
     static_assert(__builtin_offsetof(version, name_len) == 16);
     static_assert(__builtin_offsetof(version, name) == 24);
     static_assert(__builtin_offsetof(version, desc) == 56);
+    static_assert(sizeof(unique) == 16);
+    static_assert(__builtin_offsetof(unique, unique) == 8);
+    static_assert(sizeof(get_cap) == 16);
 
-    constexpr u32 ioctl_version = iowr<version>(0x00);
+    constexpr u32 ioctl_version    = iowr<version>(0x00);
+    constexpr u32 ioctl_get_unique = iowr<unique>(0x01);
+    constexpr u32 ioctl_get_cap    = iowr<get_cap>(0x0c);
 
     static_assert(ioctl_version == 0xC0406400u);
-    static_assert(ioc_dir(ioctl_version) == (ioc_read | ioc_write));
-    static_assert(ioc_size(ioctl_version) == sizeof(version));
-    static_assert(ioc_nr(ioctl_version) == 0);
-    static_assert(ioc_type(ioctl_version) == 'd');
+    static_assert(ioctl_get_unique == 0xC0106401u);
+    static_assert(ioctl_get_cap == 0xC010640Cu);
+
+    // DRM_CAP_* values from drm.h.
+    constexpr u64 cap_dumb_buffer            = 0x01;
+    constexpr u64 cap_vblank_high_crtc       = 0x02;
+    constexpr u64 cap_dumb_preferred_depth   = 0x03;
+    constexpr u64 cap_dumb_prefer_shadow     = 0x04;
+    constexpr u64 cap_prime                  = 0x05;
+    constexpr u64 cap_timestamp_monotonic    = 0x06;
+    constexpr u64 cap_async_page_flip        = 0x07;
+    constexpr u64 cap_cursor_width           = 0x08;
+    constexpr u64 cap_cursor_height          = 0x09;
+    constexpr u64 cap_addfb2_modifiers       = 0x10;
+    constexpr u64 cap_page_flip_target       = 0x11;
+    constexpr u64 cap_crtc_in_vblank_event   = 0x12;
+    constexpr u64 cap_syncobj                = 0x13;
+    constexpr u64 cap_syncobj_timeline       = 0x14;
+    constexpr u64 cap_atomic_async_page_flip = 0x15;
 } // namespace linuxdrm::drm
