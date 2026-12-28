@@ -1,5 +1,7 @@
 #include "linuxdrm_file.hpp"
 
+#include <astia/mm/share.hpp>
+
 namespace linuxdrm {
     namespace {
         class user_memory_adapter final : public drm_user_memory {
@@ -46,6 +48,12 @@ namespace linuxdrm {
             return false;
 
         return device->gpu_query_param(param, value);
+    }
+
+    astia::mm::shptr<astia::fs::file> linuxdrm_file::open_instance(astia::u32 flags) {
+        (void) flags;
+
+        return astia::mm::share<linuxdrm_file>();
     }
 
     astia::fs::file_mode linuxdrm_file::mode() const {

@@ -15,6 +15,8 @@ symbols=$("$nm" -u "$object" | awk 'NF { print $NF }' | LC_ALL=C sort -u)
 allowed='atexit
 _ZdlPv
 _ZdlPvm
+_ZN5astia2mm4heap4freeEPv
+_ZN5astia2mm4heap5allocEm
 _ZN5astia2fs20register_device_nodeERKNS0_22device_node_descriptorERNS0_18device_node_handleE
 _ZN5astia2fs22unregister_device_nodeENS0_18device_node_handleE
 _ZN5astia2fs4file11chmod_asyncENS0_16file_permissionsE
