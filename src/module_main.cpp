@@ -30,8 +30,10 @@ astia::core::task<void> module_main() {
     directory.type        = astia::fs::file_type::directory;
     directory.permissions = astia::fs::file_permissions{0755};
 
-    if (astia::fs::register_device_node(directory, directory_handle) < 0) {
-        logs::error("failed to register /dev/dri");
+    long result = astia::fs::register_device_node(directory, directory_handle);
+
+    if (result < 0) {
+        logs::error("failed to register /dev/dri rc=%ld", result);
 
         co_return astia::error_t::eio;
     }

@@ -65,5 +65,18 @@ tests/host.sh
 CXX=clang++ CXXFLAGS="-fsanitize=address,undefined" tests/host.sh
 ```
 
+The QEMU smoke boots the kernel with `linuxdrm.km` in the initrd, then opens
+`/dev/dri/renderD128` from an init probe and checks `DRM_IOCTL_VERSION` and
+`DRM_IOCTL_GET_CAP` through libc's generic ioctl path:
+
+```sh
+ASTIA_KERNEL=/path/to/astiakrn_test \
+ASTIA_INITRD=/path/to/boot_initrd.cpio \
+ASTIA_KERNEL_SOURCE_DIR=/path/to/astiakrn \
+ASTIA_SYSROOT=/path/to/libc-sysroot \
+ASTIA_CRT0=/path/to/libc-sysroot/lib/crt0.o \
+tests/run.sh
+```
+
 CI reuses Astia's formatting and commit-attribution checks and adds host and
 module jobs; see `.github/workflows/`.
