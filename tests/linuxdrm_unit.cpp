@@ -26,11 +26,15 @@ using linuxdrm::drm::ioctl_mode_create_dumb;
 using linuxdrm::drm::ioctl_mode_destroy_dumb;
 using linuxdrm::drm::ioctl_mode_map_dumb;
 using linuxdrm::drm::ioctl_version;
+using linuxdrm::drm::ioctl_virtgpu_get_caps;
+using linuxdrm::drm::ioctl_virtgpu_getparam;
 using linuxdrm::drm::mode_create_dumb;
 using linuxdrm::drm::mode_destroy_dumb;
 using linuxdrm::drm::mode_map_dumb;
 using linuxdrm::drm::unique;
 using linuxdrm::drm::version;
+using linuxdrm::drm::virtgpu_get_caps;
+using linuxdrm::drm::virtgpu_getparam;
 
 namespace {
     int failures = 0;
@@ -51,8 +55,69 @@ namespace {
             return info;
         }
 
-        bool query_param(linuxdrm::u32, linuxdrm::u64&) const override {
-            return false;
+        bool has_capsets              = false;
+        bool blob_alignment_supported = false;
+
+        bool query_param(linuxdrm::u32 param, linuxdrm::u64& value) const override {
+            switch (param) {
+            case 1:
+                value = 0; // 3D features
+
+                return true;
+            case 2:
+                value = 1; // capset query fix
+
+                return true;
+            case 3:
+                value = 0; // resource blob
+
+                return true;
+            case 4:
+                value = 0; // host visible
+
+                return true;
+            case 5:
+                value = 0; // cross device
+
+                return true;
+            case 6:
+                value = 0; // context init
+
+                return true;
+            case 7:
+                value = has_capsets ? (linuxdrm::u64{1} << 4) : 0;
+
+                return true;
+            case 8:
+                value = 0; // explicit debug name
+
+                return true;
+            case 9:
+                if (!blob_alignment_supported)
+                    return false;
+
+                value = 256;
+
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        linuxdrm::u32 capset_count() const override {
+            return has_capsets ? 1 : 0;
+        }
+
+        const void* capset_data(linuxdrm::u32 id, linuxdrm::u32 version,
+                                linuxdrm::usize& size) override {
+            static const linuxdrm::u8 blob[8] = {0xde, 0xad, 0xbe, 0xef, 1, 2, 3, 4};
+
+            if (!has_capsets || id != 4 || version > 2)
+                return nullptr;
+
+            size = sizeof blob;
+
+            return blob;
         }
 
         linuxdrm::u32             next_token = 1;
@@ -140,10 +205,14 @@ int main() {
     check(sizeof(mode_create_dumb) == 32, "mode_create_dumb layout size");
     check(sizeof(mode_map_dumb) == 16, "mode_map_dumb layout size");
     check(sizeof(mode_destroy_dumb) == 4, "mode_destroy_dumb layout size");
+    check(sizeof(virtgpu_getparam) == 16, "virtgpu_getparam layout size");
+    check(sizeof(virtgpu_get_caps) == 24, "virtgpu_get_caps layout size");
     check(ioctl_gem_close == 0x40086409u, "DRM_IOCTL_GEM_CLOSE encoding");
     check(ioctl_mode_create_dumb == 0xC02064B2u, "create dumb encoding");
     check(ioctl_mode_map_dumb == 0xC01064B3u, "map dumb encoding");
     check(ioctl_mode_destroy_dumb == 0x400464B4u, "destroy dumb encoding");
+    check(ioctl_virtgpu_getparam == 0xC0106443u, "virtgpu getparam encoding");
+    check(ioctl_virtgpu_get_caps == 0xC0186449u, "virtgpu get caps encoding");
 
     handle_map<4> handles;
     linuxdrm::u64 handle_value = 0;
@@ -198,6 +267,12 @@ int main() {
     check(core.ioctl_layout(ioctl_mode_destroy_dumb, layout) &&
               layout.size == sizeof(mode_destroy_dumb) && layout.input && !layout.output,
           "destroy dumb layout");
+    check(core.ioctl_layout(ioctl_virtgpu_getparam, layout) &&
+              layout.size == sizeof(virtgpu_getparam) && layout.input && layout.output,
+          "virtgpu getparam layout");
+    check(core.ioctl_layout(ioctl_virtgpu_get_caps, layout) &&
+              layout.size == sizeof(virtgpu_get_caps) && layout.input && layout.output,
+          "virtgpu get caps layout");
 
     version version_value{};
     field   name{};
@@ -393,6 +468,106 @@ int main() {
 
     check(core.ioctl(ioctl_mode_create_dumb, &create, sizeof create, memory) == -22,
           "create dumb rejects flags");
+
+    check(core.ioctl(ioctl_virtgpu_getparam, &cap_value, sizeof cap_value, memory) == -22,
+          "GETPARAM rejects mismatched size");
+
+    virtgpu_getparam param{};
+    linuxdrm::u32    param_value = 0xffffffffu;
+
+    param.param = linuxdrm::drm::param_capset_query_fix;
+    param.value = reinterpret_cast<linuxdrm::u64>(&param_value);
+
+    check(core.ioctl(ioctl_virtgpu_getparam, &param, sizeof param, memory) == 0,
+          "GETPARAM succeeds");
+    check(param_value == 1, "GETPARAM writes capset query fix");
+
+    param.param = linuxdrm::drm::param_supported_capsets;
+    param_value = 0;
+
+    check(core.ioctl(ioctl_virtgpu_getparam, &param, sizeof param, memory) == 0,
+          "GETPARAM supported capsets succeeds before capsets exist");
+    check(param_value == 0, "GETPARAM reports no capsets");
+
+    param.param = linuxdrm::drm::param_blob_alignment;
+
+    check(core.ioctl(ioctl_virtgpu_getparam, &param, sizeof param, memory) == -2,
+          "GETPARAM blob alignment reports ENOENT when absent");
+
+    backend.blob_alignment_supported = true;
+
+    check(core.ioctl(ioctl_virtgpu_getparam, &param, sizeof param, memory) == 0,
+          "GETPARAM blob alignment succeeds when present");
+    check(param_value == 256, "GETPARAM writes blob alignment");
+
+    param.param = 0;
+
+    check(core.ioctl(ioctl_virtgpu_getparam, &param, sizeof param, memory) == -22,
+          "GETPARAM rejects unknown param");
+
+    param.param = linuxdrm::drm::param_3d_features;
+    param.value = 0;
+
+    check(core.ioctl(ioctl_virtgpu_getparam, &param, sizeof param, memory) == -14,
+          "GETPARAM reports EFAULT on bad user pointer");
+
+    virtgpu_get_caps caps{};
+    linuxdrm::u8     caps_buffer[8]{};
+
+    caps.cap_set_id  = 4;
+    caps.cap_set_ver = 2;
+    caps.addr        = reinterpret_cast<linuxdrm::u64>(caps_buffer);
+    caps.size        = sizeof caps_buffer;
+
+    check(core.ioctl(ioctl_virtgpu_get_caps, &caps, sizeof caps, memory) == -38,
+          "GET_CAPS reports ENOSYS without capsets");
+
+    backend.has_capsets = true;
+
+    check(core.ioctl(ioctl_virtgpu_get_caps, &caps, sizeof caps, memory) == 0,
+          "GET_CAPS succeeds");
+    check(caps_buffer[0] == 0xde && caps_buffer[3] == 0xef && caps_buffer[7] == 4,
+          "GET_CAPS copies capset blob");
+
+    memset(caps_buffer, 0, sizeof caps_buffer);
+
+    caps.size = 3;
+
+    check(core.ioctl(ioctl_virtgpu_get_caps, &caps, sizeof caps, memory) == 0,
+          "GET_CAPS copies a truncated blob");
+    check(caps_buffer[0] == 0xde && caps_buffer[2] == 0xbe && caps_buffer[3] == 0,
+          "GET_CAPS respects user size");
+
+    caps.size = 0;
+
+    check(core.ioctl(ioctl_virtgpu_get_caps, &caps, sizeof caps, memory) == -22,
+          "GET_CAPS rejects zero size");
+
+    caps.size       = sizeof caps_buffer;
+    caps.cap_set_id = 9;
+
+    check(core.ioctl(ioctl_virtgpu_get_caps, &caps, sizeof caps, memory) == -22,
+          "GET_CAPS rejects unknown capset id");
+
+    caps.cap_set_id  = 4;
+    caps.cap_set_ver = 3;
+
+    check(core.ioctl(ioctl_virtgpu_get_caps, &caps, sizeof caps, memory) == -22,
+          "GET_CAPS rejects unsupported version");
+
+    caps.cap_set_ver = 2;
+    caps.addr        = 0;
+
+    check(core.ioctl(ioctl_virtgpu_get_caps, &caps, sizeof caps, memory) == -14,
+          "GET_CAPS reports EFAULT on bad user pointer");
+
+    param.param = linuxdrm::drm::param_supported_capsets;
+    param.value = reinterpret_cast<linuxdrm::u64>(&param_value);
+
+    check(core.ioctl(ioctl_virtgpu_getparam, &param, sizeof param, memory) == 0,
+          "GETPARAM supported capsets succeeds");
+    check(param_value == (linuxdrm::u64{1} << 4),
+          "GETPARAM reports supported capset mask");
 
     if (failures != 0) {
         printf("linuxdrm unit: %d failure(s)\n", failures);

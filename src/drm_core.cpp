@@ -8,6 +8,7 @@ namespace linuxdrm {
         constexpr i64 error_noent = -2;  // -ENOENT
         constexpr i64 error_nomem = -12; // -ENOMEM
         constexpr i64 error_nospc = -28; // -ENOSPC
+        constexpr i64 error_nosys = -38; // -ENOSYS
 
         usize text_length(const char* text) {
             usize length = 0;
@@ -121,6 +122,14 @@ namespace linuxdrm {
             return true;
         case drm::ioctl_mode_destroy_dumb:
             layout = {sizeof(drm::mode_destroy_dumb), true, false};
+
+            return true;
+        case drm::ioctl_virtgpu_getparam:
+            layout = {sizeof(drm::virtgpu_getparam), true, true};
+
+            return true;
+        case drm::ioctl_virtgpu_get_caps:
+            layout = {sizeof(drm::virtgpu_get_caps), true, true};
 
             return true;
         default:
@@ -296,6 +305,53 @@ namespace linuxdrm {
 
             (void) handles_.erase(handle);
             _backend.destroy_object(static_cast<u32>(token));
+
+            return 0;
+        }
+
+        case drm::ioctl_virtgpu_getparam: {
+            if (size != sizeof(drm::virtgpu_getparam))
+                return error_inval;
+
+            auto* args = static_cast<drm::virtgpu_getparam*>(argp);
+
+            u64 value = 0;
+
+            if (!_backend.query_param(static_cast<u32>(args->param), value))
+                return args->param == drm::param_blob_alignment ? error_noent
+                                                                : error_inval;
+
+            const u32 result = static_cast<u32>(value);
+
+            if (!user.copy_out(args->value, &result, sizeof result))
+                return error_fault;
+
+            return 0;
+        }
+
+        case drm::ioctl_virtgpu_get_caps: {
+            if (size != sizeof(drm::virtgpu_get_caps))
+                return error_inval;
+
+            auto* args = static_cast<drm::virtgpu_get_caps*>(argp);
+
+            if (args->size == 0)
+                return error_inval;
+
+            if (_backend.capset_count() == 0)
+                return error_nosys;
+
+            usize       actual = 0;
+            const void* blob =
+                _backend.capset_data(args->cap_set_id, args->cap_set_ver, actual);
+
+            if (blob == nullptr)
+                return error_inval;
+
+            const usize count = args->size < actual ? args->size : actual;
+
+            if (count != 0 && !user.copy_out(args->addr, blob, count))
+                return error_fault;
 
             return 0;
         }

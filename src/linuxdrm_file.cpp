@@ -1,5 +1,6 @@
 #include "linuxdrm_file.hpp"
 
+#include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
 
 namespace linuxdrm {
@@ -42,12 +43,137 @@ namespace linuxdrm {
         return result;
     }
 
+    gfx_backend::~gfx_backend() {
+        if (_capset_buffer != nullptr)
+            astia::mm::heap::free(_capset_buffer);
+    }
+
     bool gfx_backend::query_param(u32 param, u64& value) const {
         auto* device = astia::gfx::primary();
         if (device == nullptr)
             return false;
 
-        return device->gpu_query_param(param, value);
+        astia::gfx::gpu_param key{};
+
+        switch (param) {
+        case drm::param_3d_features:
+            key = astia::gfx::gpu_param::three_d;
+            break;
+        case drm::param_capset_query_fix:
+            key = astia::gfx::gpu_param::capset_query_fix;
+            break;
+        case drm::param_resource_blob:
+            key = astia::gfx::gpu_param::resource_blob;
+            break;
+        case drm::param_host_visible:
+            key = astia::gfx::gpu_param::host_visible;
+            break;
+        case drm::param_cross_device:
+            key = astia::gfx::gpu_param::cross_device;
+            break;
+        case drm::param_context_init:
+            key = astia::gfx::gpu_param::context_init;
+            break;
+        case drm::param_supported_capsets:
+            key = astia::gfx::gpu_param::supported_capsets;
+            break;
+        case drm::param_explicit_debug_name:
+            key = astia::gfx::gpu_param::explicit_debug_name;
+            break;
+        case drm::param_blob_alignment:
+            key = astia::gfx::gpu_param::blob_alignment;
+            break;
+        default:
+            return false;
+        }
+
+        return device->gpu_query_param(key, value);
+    }
+
+    u32 gfx_backend::capset_count() const {
+        auto* device = astia::gfx::primary();
+        if (device == nullptr)
+            return 0;
+
+        u32 count = 0;
+
+        while (count < 64) {
+            astia::gfx::gpu_capset_info info{};
+
+            if (!device->gpu_query_capset_info(count, info))
+                break;
+
+            ++count;
+        }
+
+        return count;
+    }
+
+    const void* gfx_backend::capset_data(u32 id, u32 version, usize& size) {
+        auto* device = astia::gfx::primary();
+        if (device == nullptr)
+            return nullptr;
+
+        if (_capset_buffer != nullptr && _capset_id == id && _capset_version == version) {
+            size = _capset_size;
+
+            return _capset_buffer;
+        }
+
+        astia::gfx::gpu_capset_info selected{};
+
+        bool found = false;
+
+        for (u32 index = 0; index < 64; ++index) {
+            astia::gfx::gpu_capset_info info{};
+
+            if (!device->gpu_query_capset_info(index, info))
+                break;
+
+            if (info.id == id && info.max_version >= version) {
+                selected = info;
+                found    = true;
+
+                break;
+            }
+        }
+
+        if (!found || selected.max_size == 0)
+            return nullptr;
+
+        if (_capset_buffer != nullptr) {
+            astia::mm::heap::free(_capset_buffer);
+
+            _capset_buffer   = nullptr;
+            _capset_capacity = 0;
+        }
+
+        auto allocated = astia::mm::heap::alloc(selected.max_size);
+        if (!allocated)
+            return nullptr;
+
+        _capset_buffer   = allocated.value;
+        _capset_capacity = selected.max_size;
+        _capset_id       = id;
+        _capset_version  = version;
+        _capset_size     = 0;
+
+        if (!device->gpu_query_capset(id, version, _capset_buffer, _capset_capacity,
+                                      _capset_size)) {
+            astia::mm::heap::free(_capset_buffer);
+
+            _capset_buffer   = nullptr;
+            _capset_capacity = 0;
+            _capset_id       = 0;
+            _capset_version  = 0;
+            _capset_size     = 0;
+
+            return nullptr;
+        }
+
+        size = _capset_size;
+
+        return _capset_buffer;
     }
 
     bool gfx_backend::create_dumb(const drm_object_desc& desc, drm_object_info& out) {
