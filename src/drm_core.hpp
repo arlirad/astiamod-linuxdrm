@@ -1,6 +1,7 @@
 #pragma once
 
 #include "drm_uapi.hpp"
+#include "handle_map.hpp"
 
 namespace linuxdrm {
     using drm::i64;
@@ -32,6 +33,19 @@ namespace linuxdrm {
         virtual bool copy_out(u64 address, const void* source, usize bytes) const = 0;
     };
 
+    struct drm_object_desc {
+        u32 width  = 0;
+        u32 height = 0;
+        u32 bpp    = 0;
+        u32 flags  = 0;
+    };
+
+    struct drm_object_info {
+        u32 token = 0;
+        u32 pitch = 0;
+        u64 size  = 0;
+    };
+
     /// The hardware-facing subset the DRM front end needs.  The module
     /// implements this over astia::gfx::device; host tests use a fake.
     class drm_backend {
@@ -39,16 +53,36 @@ namespace linuxdrm {
         virtual ~drm_backend()                                        = default;
         virtual drm_identity identity() const                         = 0;
         virtual bool         query_param(u32 param, u64& value) const = 0;
+
+        virtual bool create_dumb(const drm_object_desc& desc, drm_object_info& out) {
+            (void) desc;
+            (void) out;
+
+            return false;
+        }
+
+        virtual void destroy_object(u32 token) {
+            (void) token;
+        }
     };
 
     class drm_core final {
         public:
-        explicit drm_core(const drm_backend& backend) : _backend(backend) {}
+        explicit drm_core(drm_backend& backend) : _backend(backend) {}
 
         bool ioctl_layout(u64 request, drm_layout& layout) const;
-        i64 ioctl(u64 request, void* argp, usize size, const drm_user_memory& user) const;
+        i64  ioctl(u64 request, void* argp, usize size, const drm_user_memory& user);
+
+        /// Backend token for a handle, or 0 when the handle is not open.
+        u32 token_for(u32 handle) const;
+
+        /// Fake mmap offset for a handle (the handle in the high 32 bits).
+        static constexpr u64 mmap_offset_for(u32 handle) {
+            return static_cast<u64>(handle) << 32;
+        }
 
         private:
-        const drm_backend& _backend;
+        drm_backend&   _backend;
+        handle_map<32> handles_;
     };
 } // namespace linuxdrm

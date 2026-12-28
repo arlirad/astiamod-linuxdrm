@@ -87,6 +87,30 @@ namespace linuxdrm::drm {
         char* unique;
     };
 
+    struct gem_close {
+        u32 handle;
+        u32 pad;
+    };
+
+    struct mode_create_dumb {
+        u32 height;
+        u32 width;
+        u32 bpp;
+        u32 flags;
+        u32 handle;
+        u32 pitch;
+        u64 size;
+    };
+
+    struct mode_map_dumb {
+        u32 handle;
+        u32 pad;
+        u64 offset;
+    };
+
+    struct mode_destroy_dumb {
+        u32 handle;
+    };
     struct get_cap {
         u64 capability;
         u64 value;
@@ -99,14 +123,30 @@ namespace linuxdrm::drm {
     static_assert(sizeof(unique) == 16);
     static_assert(__builtin_offsetof(unique, unique) == 8);
     static_assert(sizeof(get_cap) == 16);
+    static_assert(sizeof(gem_close) == 8);
+    static_assert(sizeof(mode_create_dumb) == 32);
+    static_assert(__builtin_offsetof(mode_create_dumb, handle) == 16);
+    static_assert(__builtin_offsetof(mode_create_dumb, pitch) == 20);
+    static_assert(__builtin_offsetof(mode_create_dumb, size) == 24);
+    static_assert(sizeof(mode_map_dumb) == 16);
+    static_assert(__builtin_offsetof(mode_map_dumb, offset) == 8);
+    static_assert(sizeof(mode_destroy_dumb) == 4);
 
-    constexpr u32 ioctl_version    = iowr<version>(0x00);
-    constexpr u32 ioctl_get_unique = iowr<unique>(0x01);
-    constexpr u32 ioctl_get_cap    = iowr<get_cap>(0x0c);
+    constexpr u32 ioctl_version           = iowr<version>(0x00);
+    constexpr u32 ioctl_get_unique        = iowr<unique>(0x01);
+    constexpr u32 ioctl_gem_close         = iow<gem_close>(0x09);
+    constexpr u32 ioctl_get_cap           = iowr<get_cap>(0x0c);
+    constexpr u32 ioctl_mode_create_dumb  = iowr<mode_create_dumb>(0xB2);
+    constexpr u32 ioctl_mode_map_dumb     = iowr<mode_map_dumb>(0xB3);
+    constexpr u32 ioctl_mode_destroy_dumb = iow<mode_destroy_dumb>(0xB4);
 
     static_assert(ioctl_version == 0xC0406400u);
     static_assert(ioctl_get_unique == 0xC0106401u);
+    static_assert(ioctl_gem_close == 0x40086409u);
     static_assert(ioctl_get_cap == 0xC010640Cu);
+    static_assert(ioctl_mode_create_dumb == 0xC02064B2u);
+    static_assert(ioctl_mode_map_dumb == 0xC01064B3u);
+    static_assert(ioctl_mode_destroy_dumb == 0x400464B4u);
 
     // DRM_CAP_* values from drm.h.
     constexpr u64 cap_dumb_buffer            = 0x01;

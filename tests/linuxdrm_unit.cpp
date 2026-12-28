@@ -11,6 +11,7 @@ using linuxdrm::drm_identity;
 using linuxdrm::drm_layout;
 using linuxdrm::drm_user_memory;
 using linuxdrm::handle_map;
+using linuxdrm::drm::gem_close;
 using linuxdrm::drm::get_cap;
 using linuxdrm::drm::ioc_dir;
 using linuxdrm::drm::ioc_nr;
@@ -18,9 +19,16 @@ using linuxdrm::drm::ioc_read;
 using linuxdrm::drm::ioc_size;
 using linuxdrm::drm::ioc_type;
 using linuxdrm::drm::ioc_write;
+using linuxdrm::drm::ioctl_gem_close;
 using linuxdrm::drm::ioctl_get_cap;
 using linuxdrm::drm::ioctl_get_unique;
+using linuxdrm::drm::ioctl_mode_create_dumb;
+using linuxdrm::drm::ioctl_mode_destroy_dumb;
+using linuxdrm::drm::ioctl_mode_map_dumb;
 using linuxdrm::drm::ioctl_version;
+using linuxdrm::drm::mode_create_dumb;
+using linuxdrm::drm::mode_destroy_dumb;
+using linuxdrm::drm::mode_map_dumb;
 using linuxdrm::drm::unique;
 using linuxdrm::drm::version;
 
@@ -45,6 +53,31 @@ namespace {
 
         bool query_param(linuxdrm::u32, linuxdrm::u64&) const override {
             return false;
+        }
+
+        linuxdrm::u32             next_token = 1;
+        linuxdrm::u32             created    = 0;
+        linuxdrm::u32             destroyed  = 0;
+        linuxdrm::u32             last_token = 0;
+        linuxdrm::drm_object_desc last_desc{};
+
+        bool create_dumb(const linuxdrm::drm_object_desc& desc,
+                         linuxdrm::drm_object_info&       out) override {
+            if (desc.width == 0 || desc.height == 0 || desc.bpp != 32)
+                return false;
+
+            last_desc = desc;
+            out.token = next_token++;
+            out.pitch = desc.width * 4;
+            out.size  = static_cast<linuxdrm::u64>(out.pitch) * desc.height;
+            ++created;
+
+            return true;
+        }
+
+        void destroy_object(linuxdrm::u32 token) override {
+            last_token = token;
+            ++destroyed;
         }
     };
 
@@ -103,6 +136,14 @@ int main() {
     check(sizeof(version) == 64, "version layout size");
     check(sizeof(unique) == 16, "unique layout size");
     check(sizeof(get_cap) == 16, "get_cap layout size");
+    check(sizeof(gem_close) == 8, "gem_close layout size");
+    check(sizeof(mode_create_dumb) == 32, "mode_create_dumb layout size");
+    check(sizeof(mode_map_dumb) == 16, "mode_map_dumb layout size");
+    check(sizeof(mode_destroy_dumb) == 4, "mode_destroy_dumb layout size");
+    check(ioctl_gem_close == 0x40086409u, "DRM_IOCTL_GEM_CLOSE encoding");
+    check(ioctl_mode_create_dumb == 0xC02064B2u, "create dumb encoding");
+    check(ioctl_mode_map_dumb == 0xC01064B3u, "map dumb encoding");
+    check(ioctl_mode_destroy_dumb == 0x400464B4u, "destroy dumb encoding");
 
     handle_map<4> handles;
     linuxdrm::u64 handle_value = 0;
@@ -145,6 +186,18 @@ int main() {
     check(layout.size == sizeof(get_cap) && layout.input && layout.output,
           "GET_CAP layout is 16-byte read-write");
     check(!core.ioctl_layout(0xDEADBEEF, layout), "unknown request has no layout");
+    check(core.ioctl_layout(ioctl_mode_create_dumb, layout) &&
+              layout.size == sizeof(mode_create_dumb) && layout.input && layout.output,
+          "create dumb layout");
+    check(core.ioctl_layout(ioctl_mode_map_dumb, layout) &&
+              layout.size == sizeof(mode_map_dumb) && layout.input && layout.output,
+          "map dumb layout");
+    check(core.ioctl_layout(ioctl_gem_close, layout) &&
+              layout.size == sizeof(gem_close) && layout.input && !layout.output,
+          "gem close layout");
+    check(core.ioctl_layout(ioctl_mode_destroy_dumb, layout) &&
+              layout.size == sizeof(mode_destroy_dumb) && layout.input && !layout.output,
+          "destroy dumb layout");
 
     version version_value{};
     field   name{};
@@ -238,7 +291,12 @@ int main() {
 
     check(core.ioctl(ioctl_get_cap, &cap_value, sizeof cap_value, memory) == 0,
           "GET_CAP dumb buffer succeeds");
-    check(cap_value.value == 0, "dumb buffer is not advertised");
+    check(cap_value.value == 1, "dumb buffer is advertised");
+
+    cap_value.capability = linuxdrm::drm::cap_dumb_preferred_depth;
+    check(core.ioctl(ioctl_get_cap, &cap_value, sizeof cap_value, memory) == 0,
+          "GET_CAP dumb depth succeeds");
+    check(cap_value.value == 32, "dumb preferred depth");
 
     cap_value.capability = linuxdrm::drm::cap_timestamp_monotonic;
 
@@ -253,6 +311,82 @@ int main() {
 
     check(core.ioctl(0xDEADBEEF, &cap_value, sizeof cap_value, memory) == -25,
           "unknown request returns ENOTTY");
+
+    mode_create_dumb create{};
+
+    create.width  = 8;
+    create.height = 4;
+    create.bpp    = 32;
+
+    check(core.ioctl(ioctl_mode_create_dumb, &create, sizeof create, memory) == 0,
+          "create dumb succeeds");
+    check(create.handle != 0 && create.pitch == 32 && create.size == 128,
+          "create dumb fills handle/pitch/size");
+    check(backend.created == 1 && backend.last_desc.width == 8 &&
+              backend.last_desc.height == 4,
+          "backend receives dumb allocation");
+
+    mode_map_dumb map{};
+
+    map.handle = create.handle;
+
+    check(core.ioctl(ioctl_mode_map_dumb, &map, sizeof map, memory) == 0,
+          "map dumb succeeds");
+    check(map.offset == (static_cast<linuxdrm::u64>(create.handle) << 32),
+          "map dumb returns handle fake offset");
+    check(core.token_for(create.handle) == 1, "handle resolves to backend token");
+
+    map.handle = 0;
+    map.pad    = 0;
+    check(core.ioctl(ioctl_mode_map_dumb, &map, sizeof map, memory) == -2,
+          "map dumb rejects unknown handle");
+
+    map.pad    = 1;
+    map.handle = create.handle;
+    check(core.ioctl(ioctl_mode_map_dumb, &map, sizeof map, memory) == -2,
+          "map dumb rejects nonzero pad");
+
+    gem_close close{};
+
+    close.handle = create.handle;
+
+    check(core.ioctl(ioctl_gem_close, &close, sizeof close, memory) == 0,
+          "gem close succeeds");
+    check(backend.destroyed == 1 && backend.last_token == 1,
+          "gem close destroys backend object");
+    check(core.token_for(create.handle) == 0, "closed handle no longer resolves");
+    check(core.ioctl(ioctl_gem_close, &close, sizeof close, memory) == -2,
+          "gem close rejects unknown handle");
+
+    create.width  = 2;
+    create.height = 2;
+    create.bpp    = 32;
+
+    check(core.ioctl(ioctl_mode_create_dumb, &create, sizeof create, memory) == 0,
+          "second create dumb succeeds");
+    check(create.handle == 1, "lowest freed handle reused");
+
+    mode_destroy_dumb destroy{};
+
+    destroy.handle = create.handle;
+
+    check(core.ioctl(ioctl_mode_destroy_dumb, &destroy, sizeof destroy, memory) == 0,
+          "destroy dumb succeeds");
+    check(backend.destroyed == 2, "destroy dumb destroys backend object");
+
+    create.width = 0;
+    check(core.ioctl(ioctl_mode_create_dumb, &create, sizeof create, memory) == -22,
+          "create dumb rejects zero width");
+
+    create.width = 7;
+    create.bpp   = 16;
+    check(core.ioctl(ioctl_mode_create_dumb, &create, sizeof create, memory) == -22,
+          "create dumb rejects unsupported bpp");
+
+    create.bpp   = 32;
+    create.flags = 1;
+    check(core.ioctl(ioctl_mode_create_dumb, &create, sizeof create, memory) == -22,
+          "create dumb rejects flags");
 
     if (failures != 0) {
         printf("linuxdrm unit: %d failure(s)\n", failures);
