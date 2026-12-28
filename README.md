@@ -16,10 +16,12 @@ is in [`docs/design.md`](docs/design.md).
 
 The module registers the `/dev/dri` directory and the `/dev/dri/renderD128`
 render node, and implements the first DRM core requests over `gfx::device`:
-`DRM_IOCTL_VERSION`, `DRM_IOCTL_GET_UNIQUE`, and `DRM_IOCTL_GET_CAP`.  The DRM
-core is host-tested with a fake backend/user-memory adapter; GEM objects,
-fences, PRIME sharing, mmap and the virtio-gpu adapter follow the milestones
-in the design.
+`DRM_IOCTL_VERSION`, `DRM_IOCTL_GET_UNIQUE`, `DRM_IOCTL_GET_CAP`, and the KMS
+dumb-buffer object path (`MODE_CREATE_DUMB`, `MODE_MAP_DUMB`,
+`MODE_DESTROY_DUMB`, `GEM_CLOSE`) with per-open handle tables and object-
+addressed mmap.  The DRM core is host-tested with a fake backend/user-memory
+adapter and the QEMU smoke covers the render node end to end; fences, PRIME
+sharing and the virtio-gpu adapter follow the milestones in the design.
 
 ## Layout
 

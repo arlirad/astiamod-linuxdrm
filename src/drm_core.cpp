@@ -2,9 +2,12 @@
 
 namespace linuxdrm {
     namespace {
-        constexpr i64 error_fault = -14; // error_fault
-        constexpr i64 error_inval = -22; // error_inval
-        constexpr i64 error_notty = -25; // error_notty
+        constexpr i64 error_fault = -14; // -EFAULT
+        constexpr i64 error_inval = -22; // -EINVAL
+        constexpr i64 error_notty = -25; // -ENOTTY
+        constexpr i64 error_noent = -2;  // -ENOENT
+        constexpr i64 error_nomem = -12; // -ENOMEM
+        constexpr i64 error_nospc = -28; // -ENOSPC
 
         usize text_length(const char* text) {
             usize length = 0;
@@ -100,8 +103,24 @@ namespace linuxdrm {
             layout = {sizeof(drm::unique), true, true};
 
             return true;
+        case drm::ioctl_gem_close:
+            layout = {sizeof(drm::gem_close), true, false};
+
+            return true;
         case drm::ioctl_get_cap:
             layout = {sizeof(drm::get_cap), true, true};
+
+            return true;
+        case drm::ioctl_mode_create_dumb:
+            layout = {sizeof(drm::mode_create_dumb), true, true};
+
+            return true;
+        case drm::ioctl_mode_map_dumb:
+            layout = {sizeof(drm::mode_map_dumb), true, true};
+
+            return true;
+        case drm::ioctl_mode_destroy_dumb:
+            layout = {sizeof(drm::mode_destroy_dumb), true, false};
 
             return true;
         default:
@@ -109,8 +128,17 @@ namespace linuxdrm {
         }
     }
 
+    u32 drm_core::token_for(u32 handle) const {
+        u64 token = 0;
+
+        if (!handles_.find(handle, token))
+            return 0;
+
+        return static_cast<u32>(token);
+    }
+
     i64 drm_core::ioctl(u64 request, void* argp, usize size,
-                        const drm_user_memory& user) const {
+                        const drm_user_memory& user) {
         if (argp == nullptr)
             return error_inval;
 
@@ -163,8 +191,12 @@ namespace linuxdrm {
 
             switch (capability->capability) {
             case drm::cap_dumb_buffer:
-            case drm::cap_vblank_high_crtc:
+                value = 1;
+                break;
             case drm::cap_dumb_preferred_depth:
+                value = 32;
+                break;
+            case drm::cap_vblank_high_crtc:
             case drm::cap_dumb_prefer_shadow:
             case drm::cap_prime:
             case drm::cap_async_page_flip:
@@ -186,6 +218,84 @@ namespace linuxdrm {
             }
 
             capability->value = value;
+
+            return 0;
+        }
+
+        case drm::ioctl_mode_create_dumb: {
+            if (size != sizeof(drm::mode_create_dumb))
+                return error_inval;
+
+            auto* request = static_cast<drm::mode_create_dumb*>(argp);
+
+            if (request->width == 0 || request->height == 0 || request->bpp != 32 ||
+                request->flags != 0)
+                return error_inval;
+
+            drm_object_desc desc{};
+
+            desc.width  = request->width;
+            desc.height = request->height;
+            desc.bpp    = request->bpp;
+            desc.flags  = request->flags;
+
+            drm_object_info info{};
+
+            if (!_backend.create_dumb(desc, info) || info.token == 0 || info.pitch == 0 ||
+                info.size == 0)
+                return error_nomem;
+
+            const u32 handle = handles_.insert_new(info.token);
+            if (handle == 0) {
+                _backend.destroy_object(info.token);
+
+                return error_nospc;
+            }
+
+            request->handle = handle;
+            request->pitch  = info.pitch;
+            request->size   = info.size;
+
+            return 0;
+        }
+
+        case drm::ioctl_mode_map_dumb: {
+            if (size != sizeof(drm::mode_map_dumb))
+                return error_inval;
+
+            auto* request = static_cast<drm::mode_map_dumb*>(argp);
+
+            if (request->pad != 0 || token_for(request->handle) == 0)
+                return error_noent;
+
+            request->offset = mmap_offset_for(request->handle);
+
+            return 0;
+        }
+
+        case drm::ioctl_gem_close:
+        case drm::ioctl_mode_destroy_dumb: {
+            const usize expected = request == drm::ioctl_gem_close
+                                       ? sizeof(drm::gem_close)
+                                       : sizeof(drm::mode_destroy_dumb);
+
+            if (size != expected)
+                return error_inval;
+
+            u32 handle = 0;
+
+            if (request == drm::ioctl_gem_close)
+                handle = static_cast<drm::gem_close*>(argp)->handle;
+            else
+                handle = static_cast<drm::mode_destroy_dumb*>(argp)->handle;
+
+            u64 token = 0;
+
+            if (!handles_.find(handle, token))
+                return error_noent;
+
+            (void) handles_.erase(handle);
+            _backend.destroy_object(static_cast<u32>(token));
 
             return 0;
         }

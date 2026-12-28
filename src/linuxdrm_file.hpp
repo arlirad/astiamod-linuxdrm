@@ -9,16 +9,39 @@ namespace linuxdrm {
     /// DRM backend backed by the kernel's primary gfx::device.
     class gfx_backend final : public drm_backend {
         public:
+        gfx_backend() = default;
+
         drm_identity identity() const override;
         bool         query_param(u32 param, u64& value) const override;
+        bool create_dumb(const drm_object_desc& desc, drm_object_info& out) override;
+        void destroy_object(u32 token) override;
+
+        astia::mm::phys_region* region_for(u32 token, u64& region_offset);
+
+        private:
+        static constexpr u32 max_objects = 32;
+
+        struct object_slot {
+            bool                used  = false;
+            u32                 token = 0;
+            astia::gfx::surface surface{};
+        };
+
+        object_slot _objects[max_objects]{};
     };
 
     /// The /dev/dri/renderD128 node implementation.
-    class linuxdrm_file final : public astia::fs::file, public astia::fs::ioctlable {
+    class linuxdrm_file final : public astia::fs::file,
+                                public astia::fs::ioctlable,
+                                public astia::fs::mappable {
         public:
         linuxdrm_file() : _core(_backend) {}
 
         astia::optional<astia::fs::ioctlable&> as_ioctlable() override {
+            return *this;
+        }
+
+        astia::optional<astia::fs::mappable&> as_mappable() override {
             return *this;
         }
 
@@ -37,6 +60,15 @@ namespace linuxdrm {
         ioctl_with_user(astia::u64 request, void* argp, astia::usz size,
                         astia::fs::ioctl_user_access& access,
                         astia::core::cltoken          token) override;
+
+        astia::mm::phys_region* memory_region() override;
+        astia::mm::phys_region* mapping_at(astia::u64  file_offset,
+                                           astia::u64& region_offset) override;
+
+        astia::core::task<astia::i64> sync_mapping(astia::mm::phys_region* mapping,
+                                                   astia::u64 offset, astia::u64 length,
+                                                   astia::u32           flags,
+                                                   astia::core::cltoken token) override;
 
         private:
         gfx_backend _backend;
