@@ -425,6 +425,7 @@ int main(void) {
             blob.blob_mem   = 4; // VIRTGPU_BLOB_MEM_GUEST_VRAM (guest-backed)
             blob.blob_flags = 3; // MAPPABLE | SHAREABLE
             blob.size       = 4096;
+            blob.blob_id    = 0x1234;
 
             if (ioctl(fd, DRM_IOCTL_VIRTGPU_RESOURCE_CREATE_BLOB, &blob) != 0)
                 return fail("VIRTGPU_RESOURCE_CREATE_BLOB", errno);
@@ -501,6 +502,40 @@ int main(void) {
             if (ioctl(fd, DRM_IOCTL_VIRTGPU_RESOURCE_INFO, &info) != -1 ||
                 errno != ENOENT)
                 return fail("closed blob still resolves", errno);
+
+            struct drm_virtgpu_resource_create_blob shmem_blob = {};
+
+            shmem_blob.blob_mem   = 2; // VIRTGPU_BLOB_MEM_HOST3D mappable shmem
+            shmem_blob.blob_flags = 1; // MAPPABLE
+            shmem_blob.size       = 4096;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_RESOURCE_CREATE_BLOB, &shmem_blob) != 0)
+                return fail("CREATE_BLOB mappable host3d shmem", errno);
+
+            struct drm_virtgpu_map shmem_map = {};
+
+            shmem_map.handle = shmem_blob.bo_handle;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_MAP, &shmem_map) != 0 ||
+                shmem_map.offset == 0)
+                return fail("VIRTGPU_MAP shmem", errno);
+
+            unsigned char* shmem_mapped = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+                                               MAP_SHARED, fd, (long) shmem_map.offset);
+            if (shmem_mapped == MAP_FAILED)
+                return fail("mmap shmem", errno);
+
+            shmem_mapped[0] = 0x77;
+
+            if (munmap(shmem_mapped, 4096) != 0)
+                return fail("munmap shmem", errno);
+
+            struct drm_gem_close shmem_close = {};
+
+            shmem_close.handle = shmem_blob.bo_handle;
+
+            if (ioctl(fd, DRM_IOCTL_GEM_CLOSE, &shmem_close) != 0)
+                return fail("GEM_CLOSE shmem", errno);
         }
     }
 
