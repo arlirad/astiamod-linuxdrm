@@ -14,6 +14,8 @@ base=${ASTIA_INITRD:-$root/../astiakrn/build-tests/tests/fixtures/boot_initrd.cp
 kernel_source=${ASTIA_KERNEL_SOURCE_DIR:-$root/../astiakrn}
 clang=${CLANG:-clang}
 qemu=${QEMU:-qemu-system-x86_64}
+qemu_display=${LINUXDRM_QEMU_DISPLAY:-none}
+qemu_vga=${LINUXDRM_QEMU_VGA:--vga virtio}
 cpio=${ASTIA_CPIO:-cpio}
 grub_mkrescue=${GRUB_MKRESCUE:-grub-mkrescue}
 target=x86_64-unknown-elf
@@ -81,8 +83,8 @@ rm -f "$log"
 set +e
 timeout "${LINUXDRM_QEMU_TIMEOUT:-180}" "$qemu" -cdrom "$build/linuxdrm.iso" \
     -serial "file:$log" \
-    -display none \
-    -vga virtio \
+    -display "$qemu_display" \
+    $qemu_vga \
     -monitor none \
     -device isa-debug-exit \
     -no-reboot

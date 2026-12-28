@@ -174,8 +174,8 @@ Reuse the same checks as the kernel and waylandd repositories:
 |---|---|---|
 | M0 | Repository scaffold, manifest, CI, buildable module | Host tests pass; `linuxdrm.km` builds and passes import check; manifest validates |
 | M1 | astiakrn contracts (gfx ops, ioctl transport, devfs `dri/`, mmap offsets, external module root) | Kernel tests for each contract |
-| M2 | DRM core + render node + probe | QEMU: probe opens `renderD128`, queries `VERSION`, creates/maps/closes a GEM object; PRIME round trip |
-| M3 | virtio-gpu backend + Venus adapter | QEMU with `virtio-gpu-gl-pci,venus=on`: offscreen clear + triangle through Mesa Venus, readback verified |
+| M2 | DRM core + render node + probe | Core/version/caps/dumb/mmap/syncobj done and covered by the QEMU probe; PRIME round trip remains |
+| M3 | virtio-gpu backend + Venus adapter | Control queue, capsets, context init, guest/host3d blobs, execbuffer and syncobj path done; QEMU `virtio-vga-gl,blob=on,venus=on,hostmem=64M` smoke passes. Offscreen clear + triangle through Mesa Venus with readback remains |
 | M4 | waylandd buffer/WSI integration | Wayland client presents a Vulkan-rendered frame; SHM fallback first, shared buffer later |
 | M5 | i915 / amdgpu adapters | Mesa ANV/RADV probe on real hardware |
 

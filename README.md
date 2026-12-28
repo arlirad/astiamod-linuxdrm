@@ -15,13 +15,33 @@ is in [`docs/design.md`](docs/design.md).
 ## Status
 
 The module registers the `/dev/dri` directory and the `/dev/dri/renderD128`
-render node, and implements the first DRM core requests over `gfx::device`:
-`DRM_IOCTL_VERSION`, `DRM_IOCTL_GET_UNIQUE`, `DRM_IOCTL_GET_CAP`, and the KMS
-dumb-buffer object path (`MODE_CREATE_DUMB`, `MODE_MAP_DUMB`,
-`MODE_DESTROY_DUMB`, `GEM_CLOSE`) with per-open handle tables and object-
-addressed mmap.  The DRM core is host-tested with a fake backend/user-memory
-adapter and the QEMU smoke covers the render node end to end; fences, PRIME
-sharing and the virtio-gpu adapter follow the milestones in the design.
+render node and implements the DRM uAPI surface Mesa's virtio-gpu Venus driver
+uses over `gfx::device`:
+
+- Core: `VERSION` (0.1.0), `GET_UNIQUE`, `GET_CAP` (dumb, monotonic timestamp,
+  syncobj/timeline), `GEM_CLOSE`, and the KMS dumb-buffer path
+  (`MODE_CREATE_DUMB`, `MODE_MAP_DUMB`, `MODE_DESTROY_DUMB`) with per-open
+  handle tables and object-addressed mmap.
+- Software sync objects: `SYNCOBJ_CREATE`/`DESTROY`, binary and timeline
+  `WAIT`/`SIGNAL`, `QUERY`, `RESET`, and `TRANSFER`.  Syncobj handle/fd import
+  and export still report `ENOSYS`.
+- virtio-gpu private ioctls: `GETPARAM`, `GET_CAPS`, `CONTEXT_INIT`,
+  `RESOURCE_CREATE_BLOB`, `RESOURCE_INFO`, `MAP`, `EXECBUFFER`, and `WAIT`.
+  Guest, host3d, host3d-guest and downstream guest-VRAM blobs are supported;
+  mappable blobs are backed by guest frames and mapped through the render
+  node's mmap offset contract.  Execbuffer carries ring indices and input/output
+  sync objects to the synchronous `gfx::device` submit path.
+- The kernel `virtio_gpu` backend (astiakrn `gfx::device`) owns the modern
+  virtio-PCI control queue, capsets, guest blob backing, contexts, resource
+  attach/detach and fenced `SUBMIT_3D`; display remains on the boot framebuffer.
+
+The DRM core is host-tested with a fake backend/user-memory adapter, and the
+QEMU smoke covers the render node end to end for plain `virtio-gpu`,
+`virtio-vga-gl` capsets, and `virtio-vga-gl,blob=on,venus=on,hostmem=64M`
+(capset fetch, context init, guest-VRAM/mappable-host3d blobs, mmap, syncobj
+query, and execbuffer submit with an output syncobj).  PRIME fd sharing,
+virtio-gpu host-visible BAR mapping, and the full Mesa Venus userspace port
+remain future work; see the milestones in the design.
 
 ## Layout
 
@@ -68,8 +88,8 @@ CXX=clang++ CXXFLAGS="-fsanitize=address,undefined" tests/host.sh
 ```
 
 The QEMU smoke boots the kernel with `linuxdrm.km` in the initrd, then opens
-`/dev/dri/renderD128` from an init probe and checks `DRM_IOCTL_VERSION` and
-`DRM_IOCTL_GET_CAP` through libc's generic ioctl path:
+`/dev/dri/renderD128` from an init probe and exercises the core, syncobj and
+virtio-gpu ioctl paths through libc's generic ioctl path:
 
 ```sh
 ASTIA_KERNEL=/path/to/astiakrn_test \
@@ -77,6 +97,17 @@ ASTIA_INITRD=/path/to/boot_initrd.cpio \
 ASTIA_KERNEL_SOURCE_DIR=/path/to/astiakrn \
 ASTIA_SYSROOT=/path/to/libc-sysroot \
 ASTIA_CRT0=/path/to/libc-sysroot/lib/crt0.o \
+tests/run.sh
+```
+
+To run the Venus blob/context/execbuffer path on a host with EGL and
+virglrenderer:
+
+```sh
+LINUXDRM_QEMU_DISPLAY=egl-headless \
+LINUXDRM_QEMU_VGA="-device virtio-vga-gl,blob=on,venus=on,hostmem=64M" \
+ASTIA_KERNEL=... ASTIA_INITRD=... ASTIA_KERNEL_SOURCE_DIR=... \
+ASTIA_SYSROOT=... ASTIA_CRT0=... \
 tests/run.sh
 ```
 
