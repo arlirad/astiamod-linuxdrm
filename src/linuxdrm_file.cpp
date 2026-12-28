@@ -78,9 +78,16 @@ namespace linuxdrm {
 
         constexpr u32 max_export_files = 256;
 
+        enum class export_kind : u8 {
+            buffer,
+            syncobj,
+        };
+
         struct export_entry {
-            const astia::fs::file* file   = nullptr;
-            shared_object*         object = nullptr;
+            const astia::fs::file* file       = nullptr;
+            export_kind            kind       = export_kind::buffer;
+            shared_object*         object     = nullptr;
+            u32                    sync_state = 0;
         };
 
         export_entry export_entries[max_export_files]{};
@@ -104,9 +111,11 @@ namespace linuxdrm {
                 if (entry.file != nullptr)
                     continue;
 
-                entry.file   = file;
-                entry.object = object;
-                registered   = true;
+                entry.file       = file;
+                entry.kind       = export_kind::buffer;
+                entry.object     = object;
+                entry.sync_state = 0;
+                registered       = true;
 
                 break;
             }
@@ -136,7 +145,8 @@ namespace linuxdrm {
             shared_object* object = nullptr;
 
             for (const export_entry& entry : export_entries) {
-                if (entry.file == file && entry.object != nullptr) {
+                if (entry.file == file && entry.kind == export_kind::buffer &&
+                    entry.object != nullptr) {
                     object = entry.object;
 
                     object->retain();
@@ -148,6 +158,47 @@ namespace linuxdrm {
             unlock_export_table();
 
             return object;
+        }
+
+        bool register_sync_export_file(const astia::fs::file* file, u32 state) {
+            lock_export_table();
+
+            bool registered = false;
+
+            for (export_entry& entry : export_entries) {
+                if (entry.file != nullptr)
+                    continue;
+
+                entry.file       = file;
+                entry.kind       = export_kind::syncobj;
+                entry.object     = nullptr;
+                entry.sync_state = state;
+                registered       = true;
+
+                break;
+            }
+
+            unlock_export_table();
+
+            return registered;
+        }
+
+        u32 resolve_sync_export_state(const astia::fs::file* file) {
+            lock_export_table();
+
+            u32 state = 0;
+
+            for (const export_entry& entry : export_entries) {
+                if (entry.file == file && entry.kind == export_kind::syncobj) {
+                    state = entry.sync_state;
+
+                    break;
+                }
+            }
+
+            unlock_export_table();
+
+            return state;
         }
 
         astia::mm::phys_region* retained_object_region(shared_object& object) {
@@ -237,6 +288,60 @@ namespace linuxdrm {
             private:
             shared_object* _object     = nullptr;
             bool           _registered = false;
+        };
+
+        class drm_syncobj_file final : public astia::fs::file,
+                                       public astia::fs::pollable {
+            public:
+            drm_syncobj_file(u32 state, u32 flags) : _state(state) {
+                (void) flags;
+
+                if (!syncobj_retain_state(_state))
+                    return;
+
+                _valid      = true;
+                _registered = register_sync_export_file(this, _state);
+            }
+
+            ~drm_syncobj_file() override {
+                if (_registered)
+                    unregister_export_file(this);
+
+                if (_valid)
+                    syncobj_release_state(_state);
+            }
+
+            drm_syncobj_file(const drm_syncobj_file&)            = delete;
+            drm_syncobj_file& operator=(const drm_syncobj_file&) = delete;
+
+            astia::optional<astia::fs::pollable&> as_pollable() override {
+                return *this;
+            }
+
+            bool valid() const {
+                return _valid;
+            }
+
+            bool registered() const {
+                return _registered;
+            }
+
+            astia::fs::file_mode mode() const override {
+                return astia::fs::file_mode(astia::fs::file_type::character,
+                                            astia::fs::file_permissions{0666});
+            }
+
+            u32 poll(u32 events, u32) override {
+                if (!_valid || syncobj_state_point(_state) == 0)
+                    return 0;
+
+                return events & 0x001u; // POLLIN
+            }
+
+            private:
+            u32  _state      = 0;
+            bool _valid      = false;
+            bool _registered = false;
         };
     } // namespace
 
@@ -736,6 +841,54 @@ namespace linuxdrm {
         slot.token  = slot_index + 1;
         slot.object = object;
         token       = slot.token;
+
+        return 0;
+    }
+
+    i64 gfx_backend::export_syncobj_fd(u32 state, u32 flags) {
+        auto file = astia::mm::share<drm_syncobj_file>(state, flags);
+        if (!file)
+            return -12;
+
+        if (!file->valid())
+            return -2;
+
+        if (!file->registered())
+            return -28;
+
+        astia::mm::shptr<astia::fs::file> base = file;
+
+        const astia::i32 fd = astia::gfx::install_descriptor(
+            base, static_cast<astia::u32>(astia::fs::open_file_status_flags::readwrite));
+
+        if (fd < 0)
+            return fd;
+
+        return fd;
+    }
+
+    i64 gfx_backend::resolve_syncobj_fd(i32 fd, u32& state) {
+        if (fd < 0)
+            return -9;
+
+        auto file = astia::gfx::resolve_descriptor(fd);
+        if (!file)
+            return -9;
+
+        state = resolve_sync_export_state(file.get());
+        if (state == 0)
+            return -22;
+
+        return 0;
+    }
+
+    i64 gfx_backend::import_sync_file(i32 fd) {
+        if (fd < 0)
+            return -9;
+
+        auto file = astia::gfx::resolve_descriptor(fd);
+        if (!file)
+            return -9;
 
         return 0;
     }

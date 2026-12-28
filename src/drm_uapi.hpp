@@ -419,13 +419,17 @@ namespace linuxdrm::drm {
 
     constexpr u32 wait_nowait = 1;
 
-    constexpr u32 syncobj_create_signaled      = 1u << 0;
-    constexpr u32 syncobj_wait_all             = 1u << 0;
-    constexpr u32 syncobj_wait_for_submit      = 1u << 1;
-    constexpr u32 syncobj_wait_available       = 1u << 2;
-    constexpr u32 syncobj_wait_deadline        = 1u << 3;
-    constexpr u32 syncobj_query_last_submitted = 1u << 0;
-    constexpr u32 execbuf_syncobj_reset        = 1u << 0;
+    constexpr u32 syncobj_create_signaled               = 1u << 0;
+    constexpr u32 syncobj_fd_to_handle_import_sync_file = 1u << 0;
+    constexpr u32 syncobj_fd_to_handle_timeline         = 1u << 1;
+    constexpr u32 syncobj_handle_to_fd_export_sync_file = 1u << 0;
+    constexpr u32 syncobj_handle_to_fd_timeline         = 1u << 1;
+    constexpr u32 syncobj_wait_all                      = 1u << 0;
+    constexpr u32 syncobj_wait_for_submit               = 1u << 1;
+    constexpr u32 syncobj_wait_available                = 1u << 2;
+    constexpr u32 syncobj_wait_deadline                 = 1u << 3;
+    constexpr u32 syncobj_query_last_submitted          = 1u << 0;
+    constexpr u32 execbuf_syncobj_reset                 = 1u << 0;
 
     // DRM_CAP_* values from drm.h.
     constexpr u64 cap_dumb_buffer            = 0x01;

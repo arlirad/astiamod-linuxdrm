@@ -29,6 +29,7 @@ using linuxdrm::drm::ioctl_prime_fd_to_handle;
 using linuxdrm::drm::ioctl_prime_handle_to_fd;
 using linuxdrm::drm::ioctl_syncobj_create;
 using linuxdrm::drm::ioctl_syncobj_destroy;
+using linuxdrm::drm::ioctl_syncobj_fd_to_handle;
 using linuxdrm::drm::ioctl_syncobj_handle_to_fd;
 using linuxdrm::drm::ioctl_syncobj_query;
 using linuxdrm::drm::ioctl_syncobj_reset;
@@ -102,23 +103,33 @@ namespace {
         char          context_name[64]{};
         linuxdrm::u32 context_created = 0;
 
-        linuxdrm::u32 last_blob_token    = 0;
-        linuxdrm::u32 last_blob_resource = 0;
-        linuxdrm::u64 last_blob_size     = 0;
-        linuxdrm::u32 last_blob_memory   = 0;
-        linuxdrm::u32 last_blob_flags    = 0;
-        linuxdrm::u64 last_blob_id       = 0;
-        linuxdrm::u32 blob_created       = 0;
-        bool          fail_export        = false;
-        bool          fail_import        = false;
-        bool          import_has_token   = true;
-        linuxdrm::u32 last_export_token  = 0;
-        linuxdrm::u32 last_export_flags  = 0;
-        linuxdrm::i32 last_import_fd     = -1;
-        linuxdrm::u32 import_token       = 999;
-        linuxdrm::i64 export_fd          = 42;
-        linuxdrm::u32 submit_calls       = 0;
-        linuxdrm::u32 last_submit_size   = 0;
+        linuxdrm::u32 last_blob_token        = 0;
+        linuxdrm::u32 last_blob_resource     = 0;
+        linuxdrm::u64 last_blob_size         = 0;
+        linuxdrm::u32 last_blob_memory       = 0;
+        linuxdrm::u32 last_blob_flags        = 0;
+        linuxdrm::u64 last_blob_id           = 0;
+        linuxdrm::u32 blob_created           = 0;
+        bool          fail_export            = false;
+        bool          fail_import            = false;
+        bool          import_has_token       = true;
+        linuxdrm::u32 last_export_token      = 0;
+        linuxdrm::u32 last_export_flags      = 0;
+        linuxdrm::i32 last_import_fd         = -1;
+        linuxdrm::u32 import_token           = 999;
+        linuxdrm::i64 export_fd              = 42;
+        bool          fail_sync_export       = false;
+        bool          fail_sync_resolve      = false;
+        bool          fail_sync_import       = false;
+        bool          resolve_has_state      = true;
+        linuxdrm::u32 last_export_sync_state = 0;
+        linuxdrm::u32 last_export_sync_flags = 0;
+        linuxdrm::i64 sync_export_fd         = 77;
+        linuxdrm::i32 last_resolve_sync_fd   = -1;
+        linuxdrm::u32 resolve_state          = 0;
+        linuxdrm::i32 last_import_sync_fd    = -1;
+        linuxdrm::u32 submit_calls           = 0;
+        linuxdrm::u32 last_submit_size       = 0;
         linuxdrm::u8  last_submit_bytes[64]{};
 
         bool query_param(linuxdrm::u32 param, linuxdrm::u64& value) const override {
@@ -262,6 +273,40 @@ namespace {
                 return -13;
 
             return export_fd;
+        }
+
+        linuxdrm::i64 export_syncobj_fd(linuxdrm::u32 state,
+                                        linuxdrm::u32 flags) override {
+            last_export_sync_state = state;
+            last_export_sync_flags = flags;
+
+            if (fail_sync_export)
+                return -12;
+
+            return sync_export_fd;
+        }
+
+        linuxdrm::i64 resolve_syncobj_fd(linuxdrm::i32  fd,
+                                         linuxdrm::u32& state) override {
+            last_resolve_sync_fd = fd;
+
+            if (fail_sync_resolve)
+                return -9;
+
+            if (resolve_has_state) {
+                state = resolve_state != 0 ? resolve_state : last_export_sync_state;
+            }
+
+            return 0;
+        }
+
+        linuxdrm::i64 import_sync_file(linuxdrm::i32 fd) override {
+            last_import_sync_fd = fd;
+
+            if (fail_sync_import)
+                return -9;
+
+            return 0;
         }
 
         linuxdrm::i64 import_object_fd(linuxdrm::i32 fd, linuxdrm::u32& token) override {
@@ -1181,8 +1226,121 @@ int main() {
               layout.size == sizeof(syncobj_handle) && layout.input && layout.output,
           "syncobj handle to fd layout");
     check(core.ioctl(ioctl_syncobj_handle_to_fd, &handle_ioctl, sizeof handle_ioctl,
-                     memory) == -38,
-          "SYNCOBJ_HANDLE_TO_FD reports ENOSYS");
+                     memory) == -2,
+          "SYNCOBJ_HANDLE_TO_FD rejects unknown handle");
+
+    handle_ioctl.handle = sync_handle;
+    handle_ioctl.flags  = 0;
+
+    check(core.ioctl(ioctl_syncobj_handle_to_fd, &handle_ioctl, sizeof handle_ioctl,
+                     memory) == 0 &&
+              handle_ioctl.fd == 77 && backend.last_export_sync_state != 0 &&
+              backend.last_export_sync_flags == 0,
+          "SYNCOBJ_HANDLE_TO_FD exports shared syncobj state");
+
+    handle_ioctl.flags = 0x80;
+
+    check(core.ioctl(ioctl_syncobj_handle_to_fd, &handle_ioctl, sizeof handle_ioctl,
+                     memory) == -22,
+          "SYNCOBJ_HANDLE_TO_FD rejects unknown flags");
+
+    handle_ioctl.flags = linuxdrm::drm::syncobj_handle_to_fd_export_sync_file;
+
+    check(core.ioctl(ioctl_syncobj_handle_to_fd, &handle_ioctl, sizeof handle_ioctl,
+                     memory) == 0 &&
+              backend.last_export_sync_flags ==
+                  linuxdrm::drm::syncobj_handle_to_fd_export_sync_file,
+          "SYNCOBJ_HANDLE_TO_FD forwards export_sync_file flag");
+
+    linuxdrm::drm::syncobj_handle fd_import{};
+
+    fd_import.fd = 77;
+
+    check(core.ioctl(ioctl_syncobj_fd_to_handle, &fd_import, sizeof fd_import, memory) ==
+                  0 &&
+              fd_import.handle != 0 && backend.last_resolve_sync_fd == 77,
+          "SYNCOBJ_FD_TO_HANDLE imports a handle");
+
+    const linuxdrm::u32 imported_sync_handle = fd_import.handle;
+    linuxdrm::u64       shared_point         = 0;
+
+    timeline.handles = reinterpret_cast<linuxdrm::u64>(&imported_sync_handle);
+    timeline.points  = reinterpret_cast<linuxdrm::u64>(&shared_point);
+
+    check(core.ioctl(ioctl_syncobj_query, &timeline, sizeof timeline, memory) == 0 &&
+              shared_point == 1,
+          "imported syncobj shares the exported state");
+
+    backend.fail_sync_resolve = true;
+    fd_import.fd              = 78;
+
+    check(core.ioctl(ioctl_syncobj_fd_to_handle, &fd_import, sizeof fd_import, memory) ==
+              -9,
+          "SYNCOBJ_FD_TO_HANDLE propagates bad fd");
+
+    backend.fail_sync_resolve = false;
+    backend.resolve_has_state = false;
+
+    check(core.ioctl(ioctl_syncobj_fd_to_handle, &fd_import, sizeof fd_import, memory) ==
+              -22,
+          "SYNCOBJ_FD_TO_HANDLE rejects non-syncobj files");
+
+    backend.resolve_has_state = true;
+
+    linuxdrm::drm::syncobj_create import_target{};
+
+    check(core.ioctl(ioctl_syncobj_create, &import_target, sizeof import_target,
+                     memory) == 0,
+          "create syncobj for sync-file import");
+
+    linuxdrm::drm::syncobj_handle sync_file_import{};
+
+    sync_file_import.handle = import_target.handle;
+    sync_file_import.fd     = 123;
+    sync_file_import.flags  = linuxdrm::drm::syncobj_fd_to_handle_import_sync_file;
+
+    check(core.ioctl(ioctl_syncobj_fd_to_handle, &sync_file_import,
+                     sizeof sync_file_import, memory) == 0 &&
+              backend.last_import_sync_fd == 123,
+          "SYNCOBJ_FD_TO_HANDLE imports a sync file into an existing handle");
+
+    linuxdrm::u32 target_handle = import_target.handle;
+    linuxdrm::u64 target_point  = 0;
+
+    timeline.handles = reinterpret_cast<linuxdrm::u64>(&target_handle);
+    timeline.points  = reinterpret_cast<linuxdrm::u64>(&target_point);
+
+    check(core.ioctl(ioctl_syncobj_query, &timeline, sizeof timeline, memory) == 0 &&
+              target_point == 1,
+          "imported sync file signals the target syncobj");
+
+    backend.fail_sync_import = true;
+
+    check(core.ioctl(ioctl_syncobj_fd_to_handle, &sync_file_import,
+                     sizeof sync_file_import, memory) == -9,
+          "sync-file import propagates bad fd");
+
+    backend.fail_sync_import = false;
+
+    sync_file_import.handle = 0xffff;
+
+    check(core.ioctl(ioctl_syncobj_fd_to_handle, &sync_file_import,
+                     sizeof sync_file_import, memory) == -2,
+          "sync-file import rejects unknown handle");
+
+    linuxdrm::drm::syncobj_destroy destroy_imported{};
+
+    destroy_imported.handle = imported_sync_handle;
+
+    check(core.ioctl(ioctl_syncobj_destroy, &destroy_imported, sizeof destroy_imported,
+                     memory) == 0,
+          "destroy imported syncobj handle");
+
+    destroy_imported.handle = import_target.handle;
+
+    check(core.ioctl(ioctl_syncobj_destroy, &destroy_imported, sizeof destroy_imported,
+                     memory) == 0,
+          "destroy sync-file target syncobj");
 
     linuxdrm::drm::syncobj_destroy destroy_sync{};
 
