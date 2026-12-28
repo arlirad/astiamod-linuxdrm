@@ -25,6 +25,16 @@ using linuxdrm::drm::ioctl_get_unique;
 using linuxdrm::drm::ioctl_mode_create_dumb;
 using linuxdrm::drm::ioctl_mode_destroy_dumb;
 using linuxdrm::drm::ioctl_mode_map_dumb;
+using linuxdrm::drm::ioctl_syncobj_create;
+using linuxdrm::drm::ioctl_syncobj_destroy;
+using linuxdrm::drm::ioctl_syncobj_handle_to_fd;
+using linuxdrm::drm::ioctl_syncobj_query;
+using linuxdrm::drm::ioctl_syncobj_reset;
+using linuxdrm::drm::ioctl_syncobj_signal;
+using linuxdrm::drm::ioctl_syncobj_timeline_signal;
+using linuxdrm::drm::ioctl_syncobj_timeline_wait;
+using linuxdrm::drm::ioctl_syncobj_transfer;
+using linuxdrm::drm::ioctl_syncobj_wait;
 using linuxdrm::drm::ioctl_version;
 using linuxdrm::drm::ioctl_virtgpu_context_init;
 using linuxdrm::drm::ioctl_virtgpu_execbuffer;
@@ -37,6 +47,14 @@ using linuxdrm::drm::ioctl_virtgpu_wait;
 using linuxdrm::drm::mode_create_dumb;
 using linuxdrm::drm::mode_destroy_dumb;
 using linuxdrm::drm::mode_map_dumb;
+using linuxdrm::drm::syncobj_array;
+using linuxdrm::drm::syncobj_create;
+using linuxdrm::drm::syncobj_destroy;
+using linuxdrm::drm::syncobj_handle;
+using linuxdrm::drm::syncobj_timeline_array;
+using linuxdrm::drm::syncobj_timeline_wait;
+using linuxdrm::drm::syncobj_transfer;
+using linuxdrm::drm::syncobj_wait;
 using linuxdrm::drm::unique;
 using linuxdrm::drm::version;
 using linuxdrm::drm::virtgpu_3d_wait;
@@ -327,6 +345,23 @@ int main() {
     check(ioctl_virtgpu_resource_create_blob == 0xC038644Au, "create blob encoding");
     check(ioctl_virtgpu_context_init == 0xC010644Bu, "context init encoding");
     check(ioctl_virtgpu_execbuffer == 0xC0406442u, "execbuffer encoding");
+    check(sizeof(syncobj_create) == 8, "syncobj create layout");
+    check(sizeof(syncobj_handle) == 24, "syncobj handle layout");
+    check(sizeof(syncobj_wait) == 40, "syncobj wait layout");
+    check(sizeof(syncobj_timeline_wait) == 48, "syncobj timeline wait layout");
+    check(sizeof(syncobj_timeline_array) == 24, "syncobj timeline array layout");
+    check(sizeof(syncobj_transfer) == 32, "syncobj transfer layout");
+    check(ioctl_syncobj_create == 0xC00864BFu, "syncobj create encoding");
+    check(ioctl_syncobj_destroy == 0xC00864C0u, "syncobj destroy encoding");
+    check(ioctl_syncobj_handle_to_fd == 0xC01864C1u, "syncobj handle encoding");
+    check(ioctl_syncobj_wait == 0xC02864C3u, "syncobj wait encoding");
+    check(ioctl_syncobj_reset == 0xC01064C4u, "syncobj reset encoding");
+    check(ioctl_syncobj_signal == 0xC01064C5u, "syncobj signal encoding");
+    check(ioctl_syncobj_timeline_wait == 0xC03064CAu, "syncobj timeline wait encoding");
+    check(ioctl_syncobj_query == 0xC01864CBu, "syncobj query encoding");
+    check(ioctl_syncobj_transfer == 0xC02064CCu, "syncobj transfer encoding");
+    check(ioctl_syncobj_timeline_signal == 0xC01864CDu,
+          "syncobj timeline signal encoding");
 
     handle_map<4> handles;
     linuxdrm::u64 handle_value = 0;
@@ -698,7 +733,7 @@ int main() {
     backend.context_init_supported = true;
     backend.cross_device_supported = false;
 
-    virtgpu_context_set_param ctx_params[2]{};
+    virtgpu_context_set_param ctx_params[3]{};
 
     char debug_name[] = "probe";
 
@@ -706,10 +741,12 @@ int main() {
     ctx_params[0].value = 4;
     ctx_params[1].param = linuxdrm::drm::ctx_param_debug_name;
     ctx_params[1].value = reinterpret_cast<linuxdrm::u64>(debug_name);
+    ctx_params[2].param = linuxdrm::drm::ctx_param_num_rings;
+    ctx_params[2].value = 64;
 
     virtgpu_context_init ctx_init{};
 
-    ctx_init.num_params     = 2;
+    ctx_init.num_params     = 3;
     ctx_init.ctx_set_params = reinterpret_cast<linuxdrm::u64>(ctx_params);
 
     ctx_params[0].value = 5;
@@ -732,7 +769,7 @@ int main() {
               -14,
           "CONTEXT_INIT requires a param pointer");
 
-    ctx_init.num_params     = 2;
+    ctx_init.num_params     = 3;
     ctx_init.ctx_set_params = reinterpret_cast<linuxdrm::u64>(ctx_params);
     ctx_params[1].param     = 0;
 
@@ -948,6 +985,263 @@ int main() {
 
     check(core.ioctl(ioctl_gem_close, &blob_close, sizeof blob_close, memory) == 0,
           "GEM_CLOSE closes blob handle");
+
+    cap_value.capability = linuxdrm::drm::cap_syncobj;
+
+    check(core.ioctl(ioctl_get_cap, &cap_value, sizeof cap_value, memory) == 0,
+          "GET_CAP syncobj succeeds");
+    check(cap_value.value == 1, "syncobj is advertised");
+
+    cap_value.capability = linuxdrm::drm::cap_syncobj_timeline;
+
+    check(core.ioctl(ioctl_get_cap, &cap_value, sizeof cap_value, memory) == 0,
+          "GET_CAP syncobj timeline succeeds");
+    check(cap_value.value == 1, "timeline syncobj is advertised");
+
+    linuxdrm::drm::syncobj_create create_sync{};
+
+    check(core.ioctl(ioctl_syncobj_create, &create_sync, sizeof create_sync, memory) == 0,
+          "SYNCOBJ_CREATE succeeds");
+    check(create_sync.handle != 0, "SYNCOBJ_CREATE returns a handle");
+
+    const linuxdrm::u32 sync_handle = create_sync.handle;
+
+    create_sync.flags = 0x80;
+
+    check(core.ioctl(ioctl_syncobj_create, &create_sync, sizeof create_sync, memory) ==
+              -22,
+          "SYNCOBJ_CREATE rejects unknown flags");
+
+    linuxdrm::u32 wait_handle = sync_handle;
+
+    linuxdrm::drm::syncobj_wait sync_wait{};
+
+    sync_wait.handles       = reinterpret_cast<linuxdrm::u64>(&wait_handle);
+    sync_wait.count_handles = 1;
+    sync_wait.flags =
+        linuxdrm::drm::syncobj_wait_all | linuxdrm::drm::syncobj_wait_for_submit;
+
+    check(core.ioctl(ioctl_syncobj_wait, &sync_wait, sizeof sync_wait, memory) == -62,
+          "SYNCOBJ_WAIT times out on an unsignaled syncobj");
+
+    linuxdrm::drm::syncobj_array array{};
+
+    array.handles       = reinterpret_cast<linuxdrm::u64>(&wait_handle);
+    array.count_handles = 1;
+
+    check(core.ioctl(ioctl_syncobj_signal, &array, sizeof array, memory) == 0,
+          "SYNCOBJ_SIGNAL succeeds");
+    check(core.ioctl(ioctl_syncobj_wait, &sync_wait, sizeof sync_wait, memory) == 0,
+          "SYNCOBJ_WAIT succeeds after signal");
+
+    linuxdrm::u64 signal_point = 5;
+
+    linuxdrm::drm::syncobj_timeline_array timeline{};
+
+    timeline.handles       = reinterpret_cast<linuxdrm::u64>(&wait_handle);
+    timeline.points        = reinterpret_cast<linuxdrm::u64>(&signal_point);
+    timeline.count_handles = 1;
+
+    check(core.ioctl(ioctl_syncobj_timeline_signal, &timeline, sizeof timeline, memory) ==
+              0,
+          "SYNCOBJ_TIMELINE_SIGNAL succeeds");
+
+    linuxdrm::u64 queried_point = 0;
+
+    timeline.points = reinterpret_cast<linuxdrm::u64>(&queried_point);
+
+    check(core.ioctl(ioctl_syncobj_query, &timeline, sizeof timeline, memory) == 0,
+          "SYNCOBJ_QUERY succeeds");
+    check(queried_point == 5, "SYNCOBJ_QUERY returns signaled point");
+
+    linuxdrm::u64 wait_point = 5;
+
+    linuxdrm::drm::syncobj_timeline_wait tls_wait{};
+
+    tls_wait.handles       = reinterpret_cast<linuxdrm::u64>(&wait_handle);
+    tls_wait.points        = reinterpret_cast<linuxdrm::u64>(&wait_point);
+    tls_wait.count_handles = 1;
+    tls_wait.flags         = linuxdrm::drm::syncobj_wait_all;
+
+    check(core.ioctl(ioctl_syncobj_timeline_wait, &tls_wait, sizeof tls_wait, memory) ==
+              0,
+          "SYNCOBJ_TIMELINE_WAIT succeeds at signaled point");
+
+    wait_point = 6;
+
+    check(core.ioctl(ioctl_syncobj_timeline_wait, &tls_wait, sizeof tls_wait, memory) ==
+              -62,
+          "SYNCOBJ_TIMELINE_WAIT times out past signaled point");
+
+    check(core.ioctl(ioctl_syncobj_reset, &array, sizeof array, memory) == 0,
+          "SYNCOBJ_RESET succeeds");
+
+    timeline.points = reinterpret_cast<linuxdrm::u64>(&queried_point);
+
+    check(core.ioctl(ioctl_syncobj_query, &timeline, sizeof timeline, memory) == 0 &&
+              queried_point == 0,
+          "SYNCOBJ_RESET clears the point");
+
+    linuxdrm::drm::syncobj_create dst_sync{};
+
+    check(core.ioctl(ioctl_syncobj_create, &dst_sync, sizeof dst_sync, memory) == 0,
+          "second SYNCOBJ_CREATE succeeds");
+    check(dst_sync.handle != 0 && dst_sync.handle != sync_handle,
+          "second syncobj has distinct handle");
+
+    linuxdrm::u32 dst_handle = dst_sync.handle;
+
+    linuxdrm::drm::syncobj_transfer transfer{};
+
+    transfer.src_handle = sync_handle;
+    transfer.dst_handle = dst_handle;
+    transfer.src_point  = 0;
+    transfer.dst_point  = 9;
+    transfer.flags      = 1;
+
+    check(core.ioctl(ioctl_syncobj_transfer, &transfer, sizeof transfer, memory) == -22,
+          "SYNCOBJ_TRANSFER rejects unknown flags");
+
+    linuxdrm::u64 one = 1;
+
+    timeline.handles = reinterpret_cast<linuxdrm::u64>(&wait_handle);
+    timeline.points  = reinterpret_cast<linuxdrm::u64>(&one);
+
+    check(core.ioctl(ioctl_syncobj_timeline_signal, &timeline, sizeof timeline, memory) ==
+              0,
+          "timeline signal point 1");
+
+    transfer.src_point = 1;
+    transfer.flags     = 0;
+
+    check(core.ioctl(ioctl_syncobj_transfer, &transfer, sizeof transfer, memory) == 0,
+          "SYNCOBJ_TRANSFER succeeds");
+
+    linuxdrm::u64 dst_point = 0;
+
+    timeline.handles = reinterpret_cast<linuxdrm::u64>(&dst_handle);
+    timeline.points  = reinterpret_cast<linuxdrm::u64>(&dst_point);
+
+    check(core.ioctl(ioctl_syncobj_query, &timeline, sizeof timeline, memory) == 0 &&
+              dst_point == 9,
+          "SYNCOBJ_TRANSFER signals destination point");
+
+    linuxdrm::drm::syncobj_handle handle_ioctl{};
+
+    check(core.ioctl_layout(ioctl_syncobj_handle_to_fd, layout) &&
+              layout.size == sizeof(syncobj_handle) && layout.input && layout.output,
+          "syncobj handle to fd layout");
+    check(core.ioctl(ioctl_syncobj_handle_to_fd, &handle_ioctl, sizeof handle_ioctl,
+                     memory) == -38,
+          "SYNCOBJ_HANDLE_TO_FD reports ENOSYS");
+
+    linuxdrm::drm::syncobj_destroy destroy_sync{};
+
+    destroy_sync.handle = sync_handle;
+
+    check(core.ioctl(ioctl_syncobj_destroy, &destroy_sync, sizeof destroy_sync, memory) ==
+              0,
+          "SYNCOBJ_DESTROY succeeds");
+    check(core.ioctl(ioctl_syncobj_destroy, &destroy_sync, sizeof destroy_sync, memory) ==
+              -2,
+          "SYNCOBJ_DESTROY rejects closed handle");
+
+    linuxdrm::drm::syncobj_create out_sync{};
+
+    check(core.ioctl(ioctl_syncobj_create, &out_sync, sizeof out_sync, memory) == 0,
+          "create execbuffer out syncobj");
+
+    linuxdrm::drm::virtgpu_execbuffer_syncobj out_entry{};
+
+    out_entry.handle = out_sync.handle;
+    out_entry.flags  = 0;
+    out_entry.point  = 7;
+
+    exec.flags            = linuxdrm::drm::execbuf_ring_idx;
+    exec.bo_handles       = 0;
+    exec.num_bo_handles   = 0;
+    exec.ring_idx         = 3;
+    exec.syncobj_stride   = sizeof(out_entry);
+    exec.num_out_syncobjs = 1;
+    exec.out_syncobjs     = reinterpret_cast<linuxdrm::u64>(&out_entry);
+    exec.num_in_syncobjs  = 0;
+    exec.in_syncobjs      = 0;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == 0,
+          "EXECBUFFER with ring index and out syncobj succeeds");
+
+    linuxdrm::u64 out_point  = 0;
+    linuxdrm::u32 out_handle = out_sync.handle;
+
+    timeline.handles = reinterpret_cast<linuxdrm::u64>(&out_handle);
+    timeline.points  = reinterpret_cast<linuxdrm::u64>(&out_point);
+
+    check(core.ioctl(ioctl_syncobj_query, &timeline, sizeof timeline, memory) == 0 &&
+              out_point == 7,
+          "EXECBUFFER signals out syncobj point");
+
+    exec.ring_idx = 64;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -22,
+          "EXECBUFFER rejects ring index past num_rings");
+
+    exec.ring_idx       = 0;
+    exec.syncobj_stride = 0;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -22,
+          "EXECBUFFER rejects zero syncobj stride");
+
+    exec.syncobj_stride = sizeof(out_entry);
+    out_entry.flags     = 1;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -22,
+          "EXECBUFFER rejects out syncobj flags");
+
+    out_entry.flags  = 0;
+    out_entry.handle = 0xffff;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -2,
+          "EXECBUFFER rejects unknown out syncobj");
+
+    linuxdrm::drm::syncobj_create in_sync{};
+
+    in_sync.flags = linuxdrm::drm::syncobj_create_signaled;
+
+    check(core.ioctl(ioctl_syncobj_create, &in_sync, sizeof in_sync, memory) == 0,
+          "create signaled in syncobj");
+
+    linuxdrm::drm::virtgpu_execbuffer_syncobj in_entry{};
+
+    in_entry.handle = in_sync.handle;
+    in_entry.flags  = linuxdrm::drm::execbuf_syncobj_reset;
+
+    exec.num_out_syncobjs = 0;
+    exec.out_syncobjs     = 0;
+    exec.num_in_syncobjs  = 1;
+    exec.in_syncobjs      = reinterpret_cast<linuxdrm::u64>(&in_entry);
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == 0,
+          "EXECBUFFER with in syncobj reset succeeds");
+
+    linuxdrm::u32 in_handle = in_sync.handle;
+
+    timeline.handles = reinterpret_cast<linuxdrm::u64>(&in_handle);
+    timeline.points  = reinterpret_cast<linuxdrm::u64>(&out_point);
+
+    check(core.ioctl(ioctl_syncobj_query, &timeline, sizeof timeline, memory) == 0 &&
+              out_point == 0,
+          "EXECBUFFER resets input syncobj");
+
+    in_entry.flags = 0x80;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -22,
+          "EXECBUFFER rejects input syncobj flags");
+
+    destroy_sync.handle = 0xffff;
+
+    check(core.ioctl(ioctl_syncobj_destroy, &destroy_sync, sizeof destroy_sync, memory) ==
+              -2,
+          "SYNCOBJ_DESTROY rejects unknown handle");
 
     if (failures != 0) {
         printf("linuxdrm unit: %d failure(s)\n", failures);

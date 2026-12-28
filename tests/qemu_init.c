@@ -111,6 +111,39 @@ struct drm_virtgpu_3d_wait {
     uint32_t flags;
 };
 
+struct drm_syncobj_create {
+    uint32_t handle;
+    uint32_t flags;
+};
+
+struct drm_syncobj_destroy {
+    uint32_t handle;
+    uint32_t pad;
+};
+
+struct drm_syncobj_array {
+    uint64_t handles;
+    uint32_t count_handles;
+    uint32_t pad;
+};
+
+struct drm_syncobj_wait {
+    uint64_t handles;
+    int64_t  timeout_nsec;
+    uint32_t count_handles;
+    uint32_t flags;
+    uint32_t first_signaled;
+    uint32_t pad;
+    uint64_t deadline_nsec;
+};
+
+struct drm_syncobj_timeline_array {
+    uint64_t handles;
+    uint64_t points;
+    uint32_t count_handles;
+    uint32_t flags;
+};
+
 #define DRM_IOCTL_VERSION _IOWR('d', 0x00, struct drm_version)
 #define DRM_IOCTL_GEM_CLOSE _IOW('d', 0x09, struct drm_gem_close)
 #define DRM_IOCTL_GET_CAP _IOWR('d', 0x0c, struct drm_get_cap)
@@ -118,6 +151,13 @@ struct drm_virtgpu_3d_wait {
 #define DRM_IOCTL_MODE_MAP_DUMB _IOWR('d', 0xB3, struct drm_mode_map_dumb)
 #define DRM_IOCTL_MODE_DESTROY_DUMB _IOW('d', 0xB4, struct drm_mode_destroy_dumb)
 #define DRM_IOCTL_VIRTGPU_MAP _IOWR('d', 0x41, struct drm_virtgpu_map)
+#define DRM_IOCTL_SYNCOBJ_CREATE _IOWR('d', 0xBF, struct drm_syncobj_create)
+#define DRM_IOCTL_SYNCOBJ_DESTROY _IOWR('d', 0xC0, struct drm_syncobj_destroy)
+#define DRM_IOCTL_SYNCOBJ_WAIT _IOWR('d', 0xC3, struct drm_syncobj_wait)
+#define DRM_IOCTL_SYNCOBJ_SIGNAL _IOWR('d', 0xC5, struct drm_syncobj_array)
+#define DRM_IOCTL_SYNCOBJ_QUERY _IOWR('d', 0xCB, struct drm_syncobj_timeline_array)
+#define DRM_IOCTL_SYNCOBJ_TIMELINE_SIGNAL \
+    _IOWR('d', 0xCD, struct drm_syncobj_timeline_array)
 #define DRM_IOCTL_VIRTGPU_GETPARAM _IOWR('d', 0x43, struct drm_virtgpu_getparam)
 #define DRM_IOCTL_VIRTGPU_RESOURCE_INFO _IOWR('d', 0x45, struct drm_virtgpu_resource_info)
 #define DRM_IOCTL_VIRTGPU_WAIT _IOWR('d', 0x48, struct drm_virtgpu_3d_wait)
@@ -186,6 +226,48 @@ int main(void) {
 
     if (ioctl(fd, DRM_IOCTL_GET_CAP, &cap) != -1 || errno != EINVAL)
         return fail("unknown DRM capability did not return EINVAL", errno);
+
+    struct drm_syncobj_create sync_create = {};
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_CREATE, &sync_create) != 0 || sync_create.handle == 0)
+        return fail("SYNCOBJ_CREATE", errno);
+
+    uint32_t sync_handle = sync_create.handle;
+
+    struct drm_syncobj_timeline_array sync_timeline = {};
+
+    sync_timeline.handles       = (uint64_t) &sync_handle;
+    sync_timeline.count_handles = 1;
+
+    uint64_t sync_point = 6;
+
+    sync_timeline.points = (uint64_t) &sync_point;
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_TIMELINE_SIGNAL, &sync_timeline) != 0)
+        return fail("SYNCOBJ_TIMELINE_SIGNAL", errno);
+
+    uint64_t queried_point = 0;
+
+    sync_timeline.points = (uint64_t) &queried_point;
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_QUERY, &sync_timeline) != 0 || queried_point != 6)
+        return fail("SYNCOBJ_QUERY", (long) queried_point);
+
+    struct drm_syncobj_wait sync_wait = {};
+
+    sync_wait.handles       = (uint64_t) &sync_handle;
+    sync_wait.count_handles = 1;
+    sync_wait.flags         = 1 | 2; // WAIT_ALL | WAIT_FOR_SUBMIT
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_WAIT, &sync_wait) != 0)
+        return fail("SYNCOBJ_WAIT", errno);
+
+    struct drm_syncobj_destroy sync_destroy = {};
+
+    sync_destroy.handle = sync_handle;
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_DESTROY, &sync_destroy) != 0)
+        return fail("SYNCOBJ_DESTROY", errno);
 
     if (strcmp(name, "virtio_gpu") == 0) {
         struct drm_virtgpu_getparam param = {};
