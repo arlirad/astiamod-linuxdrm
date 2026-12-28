@@ -10,6 +10,7 @@ namespace linuxdrm {
         constexpr i64 error_exists = -17; // -EEXIST
         constexpr i64 error_nospc  = -28; // -ENOSPC
         constexpr i64 error_nosys  = -38; // -ENOSYS
+        constexpr i64 error_time   = -62; // -ETIME
 
         usize text_length(const char* text) {
             usize length = 0;
@@ -157,6 +158,41 @@ namespace linuxdrm {
             layout = {sizeof(drm::virtgpu_execbuffer), true, true};
 
             return true;
+        case drm::ioctl_syncobj_create:
+            layout = {sizeof(drm::syncobj_create), true, true};
+
+            return true;
+        case drm::ioctl_syncobj_destroy:
+            layout = {sizeof(drm::syncobj_destroy), true, true};
+
+            return true;
+        case drm::ioctl_syncobj_handle_to_fd:
+        case drm::ioctl_syncobj_fd_to_handle:
+            layout = {sizeof(drm::syncobj_handle), true, true};
+
+            return true;
+        case drm::ioctl_syncobj_wait:
+            layout = {sizeof(drm::syncobj_wait), true, true};
+
+            return true;
+        case drm::ioctl_syncobj_reset:
+        case drm::ioctl_syncobj_signal:
+            layout = {sizeof(drm::syncobj_array), true, true};
+
+            return true;
+        case drm::ioctl_syncobj_timeline_wait:
+            layout = {sizeof(drm::syncobj_timeline_wait), true, true};
+
+            return true;
+        case drm::ioctl_syncobj_query:
+        case drm::ioctl_syncobj_timeline_signal:
+            layout = {sizeof(drm::syncobj_timeline_array), true, true};
+
+            return true;
+        case drm::ioctl_syncobj_transfer:
+            layout = {sizeof(drm::syncobj_transfer), true, true};
+
+            return true;
         default:
             return false;
         }
@@ -169,6 +205,27 @@ namespace linuxdrm {
             return 0;
 
         return static_cast<u32>(token);
+    }
+
+    u32 drm_core::syncobj_slot(u32 handle) const {
+        if (handle == 0 || handle > max_syncobjs || !_syncobj_used[handle - 1])
+            return 0;
+
+        return handle;
+    }
+
+    u32 drm_core::alloc_syncobj() {
+        for (u32 index = 0; index < max_syncobjs; ++index) {
+            if (_syncobj_used[index])
+                continue;
+
+            _syncobj_used[index]   = true;
+            _syncobj_points[index] = 0;
+
+            return index + 1;
+        }
+
+        return 0;
     }
 
     i64 drm_core::ioctl(u64 request, void* argp, usize size,
@@ -239,12 +296,12 @@ namespace linuxdrm {
             case drm::cap_addfb2_modifiers:
             case drm::cap_page_flip_target:
             case drm::cap_crtc_in_vblank_event:
-            case drm::cap_syncobj:
-            case drm::cap_syncobj_timeline:
             case drm::cap_atomic_async_page_flip:
                 value = 0;
                 break;
             case drm::cap_timestamp_monotonic:
+            case drm::cap_syncobj:
+            case drm::cap_syncobj_timeline:
                 value = 1;
                 break;
             default:
@@ -460,8 +517,9 @@ namespace linuxdrm {
             drm_context_desc desc{};
 
             bool seen[4]{};
-            u64  capset_mask = 0;
-            bool has_capsets = _backend.query_param(
+            u32  parsed_rings = 0;
+            u64  capset_mask  = 0;
+            bool has_capsets  = _backend.query_param(
                 static_cast<u32>(drm::param_supported_capsets), capset_mask);
 
             for (u32 index = 0; index < args->num_params; ++index) {
@@ -490,7 +548,8 @@ namespace linuxdrm {
                     if (seen[1] || param.value > 64)
                         return error_inval;
 
-                    seen[1] = true;
+                    seen[1]      = true;
+                    parsed_rings = static_cast<u32>(param.value);
 
                     break;
                 case drm::ctx_param_poll_rings_mask:
@@ -536,6 +595,7 @@ namespace linuxdrm {
                 return error_inval;
 
             _context_created = true;
+            _num_rings       = parsed_rings;
 
             return 0;
         }
@@ -647,11 +707,10 @@ namespace linuxdrm {
                 0)
                 return error_inval;
 
-            if (args->num_in_syncobjs != 0 || args->num_out_syncobjs != 0)
-                return error_inval;
-
-            if ((args->flags & drm::execbuf_ring_idx) != 0 && args->ring_idx > 64)
-                return error_inval;
+            if ((args->flags & drm::execbuf_ring_idx) != 0) {
+                if (_num_rings == 0 || args->ring_idx >= _num_rings)
+                    return error_inval;
+            }
 
             if (args->size > 0x100000 || (args->size != 0 && args->command == 0))
                 return error_inval;
@@ -674,13 +733,357 @@ namespace linuxdrm {
                     return error_noent;
             }
 
+            constexpr u32 max_batch_sync = 64;
+
+            if (args->num_in_syncobjs > max_batch_sync ||
+                args->num_out_syncobjs > max_batch_sync)
+                return error_inval;
+
+            const u32 sync_count = args->num_in_syncobjs + args->num_out_syncobjs;
+            const u32 stride     = args->syncobj_stride;
+
+            if (sync_count != 0 &&
+                (stride < sizeof(drm::virtgpu_execbuffer_syncobj) || stride > 128))
+                return error_inval;
+
+            u32 reset_handles[max_batch_sync]{};
+            u32 reset_count = 0;
+            u32 out_handles[max_batch_sync]{};
+            u64 out_points[max_batch_sync]{};
+            u32 out_count = 0;
+
+            for (u32 index = 0; index < args->num_in_syncobjs; ++index) {
+                drm::virtgpu_execbuffer_syncobj entry{};
+
+                if (!user.copy_in(args->in_syncobjs + static_cast<u64>(index) * stride,
+                                  &entry, sizeof entry))
+                    return error_fault;
+
+                if ((entry.flags & ~drm::execbuf_syncobj_reset) != 0)
+                    return error_inval;
+
+                if (syncobj_slot(entry.handle) == 0)
+                    return error_noent;
+
+                if ((entry.flags & drm::execbuf_syncobj_reset) != 0)
+                    reset_handles[reset_count++] = entry.handle;
+            }
+
+            for (u32 index = 0; index < args->num_out_syncobjs; ++index) {
+                drm::virtgpu_execbuffer_syncobj entry{};
+
+                if (!user.copy_in(args->out_syncobjs + static_cast<u64>(index) * stride,
+                                  &entry, sizeof entry))
+                    return error_fault;
+
+                if (entry.flags != 0)
+                    return error_inval;
+
+                if (syncobj_slot(entry.handle) == 0)
+                    return error_noent;
+
+                out_handles[out_count] = entry.handle;
+                out_points[out_count]  = entry.point == 0 ? 1 : entry.point;
+
+                ++out_count;
+            }
+
             drm_submit_desc submit{};
 
             submit.command_address = args->command;
             submit.command_size    = args->size;
             submit.ring_idx        = args->ring_idx;
 
-            return _backend.submit(submit, user);
+            const i64 result = _backend.submit(submit, user);
+
+            if (result != 0)
+                return result;
+
+            for (u32 index = 0; index < out_count; ++index) {
+                const u32 slot = syncobj_slot(out_handles[index]);
+
+                if (slot != 0 && out_points[index] > _syncobj_points[slot - 1])
+                    _syncobj_points[slot - 1] = out_points[index];
+            }
+
+            for (u32 index = 0; index < reset_count; ++index) {
+                const u32 slot = syncobj_slot(reset_handles[index]);
+                if (slot != 0)
+                    _syncobj_points[slot - 1] = 0;
+            }
+
+            return 0;
+        }
+
+        case drm::ioctl_syncobj_create: {
+            if (size != sizeof(drm::syncobj_create))
+                return error_inval;
+
+            auto* args = static_cast<drm::syncobj_create*>(argp);
+
+            if ((args->flags & ~drm::syncobj_create_signaled) != 0)
+                return error_inval;
+
+            const u32 handle = alloc_syncobj();
+            if (handle == 0)
+                return error_nospc;
+
+            if ((args->flags & drm::syncobj_create_signaled) != 0)
+                _syncobj_points[handle - 1] = 1;
+
+            args->handle = handle;
+
+            return 0;
+        }
+
+        case drm::ioctl_syncobj_destroy: {
+            if (size != sizeof(drm::syncobj_destroy))
+                return error_inval;
+
+            auto* args = static_cast<drm::syncobj_destroy*>(argp);
+
+            if (syncobj_slot(args->handle) == 0)
+                return error_noent;
+
+            _syncobj_used[args->handle - 1]   = false;
+            _syncobj_points[args->handle - 1] = 0;
+
+            return 0;
+        }
+
+        case drm::ioctl_syncobj_handle_to_fd:
+        case drm::ioctl_syncobj_fd_to_handle:
+            return error_nosys;
+        case drm::ioctl_syncobj_wait: {
+            if (size != sizeof(drm::syncobj_wait))
+                return error_inval;
+
+            auto* args = static_cast<drm::syncobj_wait*>(argp);
+
+            if (args->count_handles == 0 || args->count_handles > max_syncobjs)
+                return error_inval;
+
+            if (args->flags & ~(drm::syncobj_wait_all | drm::syncobj_wait_for_submit |
+                                drm::syncobj_wait_available | drm::syncobj_wait_deadline))
+                return error_inval;
+
+            const bool wait_all = (args->flags & drm::syncobj_wait_all) != 0;
+            bool       any_ok   = false;
+            bool       all_ok   = true;
+            u32        first    = 0;
+
+            for (u32 index = 0; index < args->count_handles; ++index) {
+                u32 handle = 0;
+
+                if (!user.copy_in(args->handles +
+                                      static_cast<u64>(index) * sizeof(handle),
+                                  &handle, sizeof handle))
+                    return error_fault;
+
+                const u32 slot = syncobj_slot(handle);
+                if (slot == 0)
+                    return error_noent;
+
+                const bool ready = _syncobj_points[slot - 1] != 0;
+                if (ready) {
+                    if (!any_ok)
+                        first = index;
+
+                    any_ok = true;
+                }
+                else {
+                    all_ok = false;
+                }
+            }
+
+            if (wait_all ? !all_ok : !any_ok)
+                return error_time;
+
+            if (!wait_all)
+                args->first_signaled = first;
+
+            return 0;
+        }
+
+        case drm::ioctl_syncobj_timeline_wait: {
+            if (size != sizeof(drm::syncobj_timeline_wait))
+                return error_inval;
+
+            auto* args = static_cast<drm::syncobj_timeline_wait*>(argp);
+
+            if (args->count_handles == 0 || args->count_handles > max_syncobjs)
+                return error_inval;
+
+            if (args->flags & ~(drm::syncobj_wait_all | drm::syncobj_wait_for_submit |
+                                drm::syncobj_wait_available | drm::syncobj_wait_deadline))
+                return error_inval;
+
+            const bool wait_all = (args->flags & drm::syncobj_wait_all) != 0;
+            bool       any_ok   = false;
+            bool       all_ok   = true;
+            u32        first    = 0;
+
+            for (u32 index = 0; index < args->count_handles; ++index) {
+                u32 handle = 0;
+                u64 point  = 0;
+
+                if (!user.copy_in(args->handles +
+                                      static_cast<u64>(index) * sizeof(handle),
+                                  &handle, sizeof handle) ||
+                    !user.copy_in(args->points + static_cast<u64>(index) * sizeof(point),
+                                  &point, sizeof point))
+                    return error_fault;
+
+                const u32 slot = syncobj_slot(handle);
+                if (slot == 0)
+                    return error_noent;
+
+                const bool ready = _syncobj_points[slot - 1] >= point;
+                if (ready) {
+                    if (!any_ok)
+                        first = index;
+
+                    any_ok = true;
+                }
+                else {
+                    all_ok = false;
+                }
+            }
+
+            if (wait_all ? !all_ok : !any_ok)
+                return error_time;
+
+            if (!wait_all)
+                args->first_signaled = first;
+
+            return 0;
+        }
+
+        case drm::ioctl_syncobj_reset:
+        case drm::ioctl_syncobj_signal: {
+            if (size != sizeof(drm::syncobj_array))
+                return error_inval;
+
+            auto* args = static_cast<drm::syncobj_array*>(argp);
+
+            if (args->count_handles == 0 || args->count_handles > max_syncobjs)
+                return error_inval;
+
+            const bool reset = request == drm::ioctl_syncobj_reset;
+            u32        handles[max_syncobjs]{};
+
+            for (u32 index = 0; index < args->count_handles; ++index) {
+                if (!user.copy_in(args->handles + static_cast<u64>(index) * sizeof(u32),
+                                  &handles[index], sizeof(u32)))
+                    return error_fault;
+
+                if (syncobj_slot(handles[index]) == 0)
+                    return error_noent;
+            }
+
+            for (u32 index = 0; index < args->count_handles; ++index) {
+                const u32 slot = handles[index] - 1;
+
+                if (reset)
+                    _syncobj_points[slot] = 0;
+                else if (_syncobj_points[slot] == 0)
+                    _syncobj_points[slot] = 1;
+            }
+
+            return 0;
+        }
+
+        case drm::ioctl_syncobj_timeline_signal: {
+            if (size != sizeof(drm::syncobj_timeline_array))
+                return error_inval;
+
+            auto* args = static_cast<drm::syncobj_timeline_array*>(argp);
+
+            if (args->count_handles == 0 || args->count_handles > max_syncobjs)
+                return error_inval;
+
+            for (u32 index = 0; index < args->count_handles; ++index) {
+                u32 handle = 0;
+                u64 point  = 0;
+
+                if (!user.copy_in(args->handles +
+                                      static_cast<u64>(index) * sizeof(handle),
+                                  &handle, sizeof handle) ||
+                    !user.copy_in(args->points + static_cast<u64>(index) * sizeof(point),
+                                  &point, sizeof point))
+                    return error_fault;
+
+                const u32 slot = syncobj_slot(handle);
+                if (slot == 0)
+                    return error_noent;
+
+                if (point > _syncobj_points[slot - 1])
+                    _syncobj_points[slot - 1] = point;
+            }
+
+            return 0;
+        }
+
+        case drm::ioctl_syncobj_query: {
+            if (size != sizeof(drm::syncobj_timeline_array))
+                return error_inval;
+
+            auto* args = static_cast<drm::syncobj_timeline_array*>(argp);
+
+            if (args->count_handles == 0 || args->count_handles > max_syncobjs)
+                return error_inval;
+
+            if ((args->flags & ~drm::syncobj_query_last_submitted) != 0)
+                return error_inval;
+
+            for (u32 index = 0; index < args->count_handles; ++index) {
+                u32 handle = 0;
+
+                if (!user.copy_in(args->handles +
+                                      static_cast<u64>(index) * sizeof(handle),
+                                  &handle, sizeof handle))
+                    return error_fault;
+
+                const u32 slot = syncobj_slot(handle);
+                if (slot == 0)
+                    return error_noent;
+
+                const u64 point = _syncobj_points[slot - 1];
+
+                if (!user.copy_out(args->points + static_cast<u64>(index) * sizeof(point),
+                                   &point, sizeof point))
+                    return error_fault;
+            }
+
+            return 0;
+        }
+
+        case drm::ioctl_syncobj_transfer: {
+            if (size != sizeof(drm::syncobj_transfer))
+                return error_inval;
+
+            auto* args = static_cast<drm::syncobj_transfer*>(argp);
+
+            const u32 src = syncobj_slot(args->src_handle);
+            const u32 dst = syncobj_slot(args->dst_handle);
+
+            if (src == 0 || dst == 0)
+                return error_noent;
+
+            if (args->flags != 0)
+                return error_inval;
+
+            const u64 source = _syncobj_points[src - 1];
+
+            if ((args->src_point == 0 && source != 0) ||
+                (args->src_point != 0 && source >= args->src_point)) {
+                const u64 target = args->dst_point == 0 ? 1 : args->dst_point;
+
+                if (target > _syncobj_points[dst - 1])
+                    _syncobj_points[dst - 1] = target;
+            }
+
+            return 0;
         }
 
         default:

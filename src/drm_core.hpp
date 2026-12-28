@@ -142,8 +142,17 @@ namespace linuxdrm {
         }
 
         private:
+        u32 syncobj_slot(u32 handle) const;
+        u32 alloc_syncobj();
+
         drm_backend&    _backend;
         handle_map<256> handles_;
         bool            _context_created = false;
+        u32             _num_rings       = 0;
+
+        static constexpr u32 max_syncobjs = 256;
+
+        bool _syncobj_used[max_syncobjs]{};
+        u64  _syncobj_points[max_syncobjs]{};
     };
 } // namespace linuxdrm

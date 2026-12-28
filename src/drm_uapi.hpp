@@ -117,6 +117,73 @@ namespace linuxdrm::drm {
         u64 value;
     };
 
+    struct syncobj_create {
+        u32 handle;
+        u32 flags;
+    };
+
+    struct syncobj_destroy {
+        u32 handle;
+        u32 pad;
+    };
+
+    struct syncobj_handle {
+        u32 handle;
+        u32 flags;
+        i32 fd;
+        u32 pad;
+        u64 point;
+    };
+
+    struct syncobj_wait {
+        u64 handles;
+        i64 timeout_nsec;
+        u32 count_handles;
+        u32 flags;
+        u32 first_signaled;
+        u32 pad;
+        u64 deadline_nsec;
+    };
+
+    struct syncobj_timeline_wait {
+        u64 handles;
+        u64 points;
+        i64 timeout_nsec;
+        u32 count_handles;
+        u32 flags;
+        u32 first_signaled;
+        u32 pad;
+        u64 deadline_nsec;
+    };
+
+    struct syncobj_array {
+        u64 handles;
+        u32 count_handles;
+        u32 pad;
+    };
+
+    struct syncobj_timeline_array {
+        u64 handles;
+        u64 points;
+        u32 count_handles;
+        u32 flags;
+    };
+
+    struct syncobj_transfer {
+        u32 src_handle;
+        u32 dst_handle;
+        u64 src_point;
+        u64 dst_point;
+        u32 flags;
+        u32 pad;
+    };
+
+    struct virtgpu_execbuffer_syncobj {
+        u32 handle;
+        u32 flags;
+        u64 point;
+    };
+
     struct virtgpu_getparam {
         u64 param;
         u64 value;
@@ -214,6 +281,19 @@ namespace linuxdrm::drm {
     static_assert(__builtin_offsetof(virtgpu_resource_create_blob, blob_hints) == 48);
     static_assert(sizeof(virtgpu_resource_info) == 16);
     static_assert(sizeof(virtgpu_3d_wait) == 8);
+    static_assert(sizeof(syncobj_create) == 8);
+    static_assert(sizeof(syncobj_destroy) == 8);
+    static_assert(sizeof(syncobj_handle) == 24);
+    static_assert(__builtin_offsetof(syncobj_handle, fd) == 8);
+    static_assert(__builtin_offsetof(syncobj_handle, point) == 16);
+    static_assert(sizeof(syncobj_wait) == 40);
+    static_assert(__builtin_offsetof(syncobj_wait, deadline_nsec) == 32);
+    static_assert(sizeof(syncobj_timeline_wait) == 48);
+    static_assert(__builtin_offsetof(syncobj_timeline_wait, deadline_nsec) == 40);
+    static_assert(sizeof(syncobj_array) == 16);
+    static_assert(sizeof(syncobj_timeline_array) == 24);
+    static_assert(sizeof(syncobj_transfer) == 32);
+    static_assert(sizeof(virtgpu_execbuffer_syncobj) == 16);
     static_assert(sizeof(virtgpu_execbuffer) == 64);
     static_assert(__builtin_offsetof(virtgpu_execbuffer, command) == 8);
     static_assert(__builtin_offsetof(virtgpu_execbuffer, bo_handles) == 16);
@@ -245,8 +325,19 @@ namespace linuxdrm::drm {
     constexpr u32 ioctl_virtgpu_get_caps      = iowr<virtgpu_get_caps>(0x49);
     constexpr u32 ioctl_virtgpu_resource_create_blob =
         iowr<virtgpu_resource_create_blob>(0x4a);
-    constexpr u32 ioctl_virtgpu_context_init = iowr<virtgpu_context_init>(0x4b);
-    constexpr u32 ioctl_virtgpu_execbuffer   = iowr<virtgpu_execbuffer>(0x42);
+    constexpr u32 ioctl_virtgpu_context_init    = iowr<virtgpu_context_init>(0x4b);
+    constexpr u32 ioctl_virtgpu_execbuffer      = iowr<virtgpu_execbuffer>(0x42);
+    constexpr u32 ioctl_syncobj_create          = iowr<syncobj_create>(0xBF);
+    constexpr u32 ioctl_syncobj_destroy         = iowr<syncobj_destroy>(0xC0);
+    constexpr u32 ioctl_syncobj_handle_to_fd    = iowr<syncobj_handle>(0xC1);
+    constexpr u32 ioctl_syncobj_fd_to_handle    = iowr<syncobj_handle>(0xC2);
+    constexpr u32 ioctl_syncobj_wait            = iowr<syncobj_wait>(0xC3);
+    constexpr u32 ioctl_syncobj_reset           = iowr<syncobj_array>(0xC4);
+    constexpr u32 ioctl_syncobj_signal          = iowr<syncobj_array>(0xC5);
+    constexpr u32 ioctl_syncobj_timeline_wait   = iowr<syncobj_timeline_wait>(0xCA);
+    constexpr u32 ioctl_syncobj_query           = iowr<syncobj_timeline_array>(0xCB);
+    constexpr u32 ioctl_syncobj_transfer        = iowr<syncobj_transfer>(0xCC);
+    constexpr u32 ioctl_syncobj_timeline_signal = iowr<syncobj_timeline_array>(0xCD);
 
     static_assert(ioctl_version == 0xC0406400u);
     static_assert(ioctl_get_unique == 0xC0106401u);
@@ -263,6 +354,17 @@ namespace linuxdrm::drm {
     static_assert(ioctl_virtgpu_resource_create_blob == 0xC038644Au);
     static_assert(ioctl_virtgpu_context_init == 0xC010644Bu);
     static_assert(ioctl_virtgpu_execbuffer == 0xC0406442u);
+    static_assert(ioctl_syncobj_create == 0xC00864BFu);
+    static_assert(ioctl_syncobj_destroy == 0xC00864C0u);
+    static_assert(ioctl_syncobj_handle_to_fd == 0xC01864C1u);
+    static_assert(ioctl_syncobj_fd_to_handle == 0xC01864C2u);
+    static_assert(ioctl_syncobj_wait == 0xC02864C3u);
+    static_assert(ioctl_syncobj_reset == 0xC01064C4u);
+    static_assert(ioctl_syncobj_signal == 0xC01064C5u);
+    static_assert(ioctl_syncobj_timeline_wait == 0xC03064CAu);
+    static_assert(ioctl_syncobj_query == 0xC01864CBu);
+    static_assert(ioctl_syncobj_transfer == 0xC02064CCu);
+    static_assert(ioctl_syncobj_timeline_signal == 0xC01864CDu);
 
     // DRM_VIRTGPU_* private ioctl numbers from virtgpu_drm.h.
     constexpr u32 virtgpu_nr_map             = 0x40 + 0x01;
@@ -304,6 +406,14 @@ namespace linuxdrm::drm {
     constexpr u32 execbuf_ring_idx     = 1u << 2;
 
     constexpr u32 wait_nowait = 1;
+
+    constexpr u32 syncobj_create_signaled      = 1u << 0;
+    constexpr u32 syncobj_wait_all             = 1u << 0;
+    constexpr u32 syncobj_wait_for_submit      = 1u << 1;
+    constexpr u32 syncobj_wait_available       = 1u << 2;
+    constexpr u32 syncobj_wait_deadline        = 1u << 3;
+    constexpr u32 syncobj_query_last_submitted = 1u << 0;
+    constexpr u32 execbuf_syncobj_reset        = 1u << 0;
 
     // DRM_CAP_* values from drm.h.
     constexpr u64 cap_dumb_buffer            = 0x01;
