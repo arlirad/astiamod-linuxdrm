@@ -128,6 +128,9 @@ namespace {
         linuxdrm::i32 last_resolve_sync_fd   = -1;
         linuxdrm::u32 resolve_state          = 0;
         linuxdrm::i32 last_import_sync_fd    = -1;
+        bool          fail_fence_fd          = false;
+        linuxdrm::i64 fence_fd               = 55;
+        linuxdrm::i32 last_validate_fence_fd = -1;
         linuxdrm::u32 submit_calls           = 0;
         linuxdrm::u32 last_submit_size       = 0;
         linuxdrm::u8  last_submit_bytes[64]{};
@@ -304,6 +307,22 @@ namespace {
             last_import_sync_fd = fd;
 
             if (fail_sync_import)
+                return -9;
+
+            return 0;
+        }
+
+        linuxdrm::i64 create_fence_fd() override {
+            if (fail_fence_fd)
+                return -12;
+
+            return fence_fd;
+        }
+
+        linuxdrm::i64 validate_fence_fd(linuxdrm::i32 fd) override {
+            last_validate_fence_fd = fd;
+
+            if (fail_fence_fd)
                 return -9;
 
             return 0;
@@ -1010,12 +1029,37 @@ int main() {
               memcmp(backend.last_submit_bytes, commands, 4) == 0,
           "EXECBUFFER forwards command stream");
 
-    exec.flags = linuxdrm::drm::execbuf_fence_fd_out;
+    exec.flags    = linuxdrm::drm::execbuf_fence_fd_out;
+    exec.fence_fd = -1;
 
-    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -22,
-          "EXECBUFFER rejects unsupported fence flags");
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == 0 &&
+              exec.fence_fd == 55,
+          "EXECBUFFER returns an out fence fd");
+
+    backend.fail_fence_fd = true;
+    exec.fence_fd         = -1;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -12,
+          "EXECBUFFER propagates out fence fd failure");
+
+    backend.fail_fence_fd = false;
+
+    exec.flags    = linuxdrm::drm::execbuf_fence_fd_in;
+    exec.fence_fd = 55;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == 0 &&
+              backend.last_validate_fence_fd == 55,
+          "EXECBUFFER validates an in fence fd");
+
+    backend.fail_fence_fd = true;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -9,
+          "EXECBUFFER rejects a bad in fence fd");
+
+    backend.fail_fence_fd = false;
 
     exec.flags           = 0;
+    exec.fence_fd        = 0;
     exec.num_in_syncobjs = 1;
 
     check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -22,

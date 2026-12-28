@@ -29,6 +29,8 @@ namespace linuxdrm {
         i64 export_syncobj_fd(u32 state, u32 flags) override;
         i64 resolve_syncobj_fd(i32 fd, u32& state) override;
         i64 import_sync_file(i32 fd) override;
+        i64 create_fence_fd() override;
+        i64 validate_fence_fd(i32 fd) override;
 
         astia::mm::phys_region* region_for(u32 token, u64& region_offset);
 

@@ -591,6 +591,25 @@ int main(void) {
             if (ioctl(fd, DRM_IOCTL_SYNCOBJ_DESTROY, &exec_destroy) != 0)
                 return fail("SYNCOBJ_DESTROY after execbuffer", errno);
 
+            exec.flags            = 4 | 2; // RING_IDX | FENCE_FD_OUT
+            exec.num_out_syncobjs = 0;
+            exec.out_syncobjs     = 0;
+            exec.syncobj_stride   = 0;
+            exec.fence_fd         = -1;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &exec) != 0 || exec.fence_fd < 0)
+                return fail("VIRTGPU_EXECBUFFER out fence fd", errno);
+
+            const int out_fence_fd = exec.fence_fd;
+
+            exec.flags    = 4 | 1; // RING_IDX | FENCE_FD_IN
+            exec.fence_fd = out_fence_fd;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &exec) != 0)
+                return fail("VIRTGPU_EXECBUFFER in fence fd", errno);
+
+            close(out_fence_fd);
+
             struct drm_virtgpu_resource_create_blob blob = {};
 
             blob.blob_mem   = 4; // VIRTGPU_BLOB_MEM_GUEST_VRAM (guest-backed)

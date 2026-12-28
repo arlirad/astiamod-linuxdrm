@@ -290,6 +290,22 @@ namespace linuxdrm {
             bool           _registered = false;
         };
 
+        class drm_fence_file final : public astia::fs::file, public astia::fs::pollable {
+            public:
+            astia::optional<astia::fs::pollable&> as_pollable() override {
+                return *this;
+            }
+
+            astia::fs::file_mode mode() const override {
+                return astia::fs::file_mode(astia::fs::file_type::character,
+                                            astia::fs::file_permissions{0666});
+            }
+
+            u32 poll(u32 events, u32) override {
+                return events & 0x001u; // POLLIN: submits are synchronous
+            }
+        };
+
         class drm_syncobj_file final : public astia::fs::file,
                                        public astia::fs::pollable {
             public:
@@ -883,6 +899,33 @@ namespace linuxdrm {
     }
 
     i64 gfx_backend::import_sync_file(i32 fd) {
+        if (fd < 0)
+            return -9;
+
+        auto file = astia::gfx::resolve_descriptor(fd);
+        if (!file)
+            return -9;
+
+        return 0;
+    }
+
+    i64 gfx_backend::create_fence_fd() {
+        auto file = astia::mm::share<drm_fence_file>();
+        if (!file)
+            return -12;
+
+        astia::mm::shptr<astia::fs::file> base = file;
+
+        const astia::i32 fd = astia::gfx::install_descriptor(
+            base, static_cast<astia::u32>(astia::fs::open_file_status_flags::readwrite));
+
+        if (fd < 0)
+            return fd;
+
+        return fd;
+    }
+
+    i64 gfx_backend::validate_fence_fd(i32 fd) {
         if (fd < 0)
             return -9;
 

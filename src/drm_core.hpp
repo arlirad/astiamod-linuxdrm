@@ -159,6 +159,16 @@ namespace linuxdrm {
 
             return -38;
         }
+
+        virtual i64 create_fence_fd() {
+            return -38;
+        }
+
+        virtual i64 validate_fence_fd(i32 fd) {
+            (void) fd;
+
+            return -38;
+        }
     };
 
     /// Shared syncobj state pool.  A state is referenced by syncobj handles

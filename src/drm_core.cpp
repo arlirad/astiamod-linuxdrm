@@ -906,9 +906,11 @@ namespace linuxdrm {
                                  drm::execbuf_fence_fd_out)) != 0)
                 return error_inval;
 
-            if ((args->flags & (drm::execbuf_fence_fd_in | drm::execbuf_fence_fd_out)) !=
-                0)
-                return error_inval;
+            if ((args->flags & drm::execbuf_fence_fd_in) != 0) {
+                const i64 validated = _backend.validate_fence_fd(args->fence_fd);
+                if (validated < 0)
+                    return validated;
+            }
 
             if ((args->flags & drm::execbuf_ring_idx) != 0) {
                 if (_num_rings == 0 || args->ring_idx >= _num_rings)
@@ -1001,6 +1003,14 @@ namespace linuxdrm {
 
             if (result != 0)
                 return result;
+
+            if ((args->flags & drm::execbuf_fence_fd_out) != 0) {
+                const i64 fence_fd = _backend.create_fence_fd();
+                if (fence_fd < 0)
+                    return fence_fd;
+
+                args->fence_fd = static_cast<i32>(fence_fd);
+            }
 
             for (u32 index = 0; index < out_count; ++index) {
                 const u32 state = syncobj_state(out_handles[index]);
