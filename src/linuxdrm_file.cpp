@@ -1,9 +1,63 @@
 #include "linuxdrm_file.hpp"
 
+#include <astia/gfx/descriptor.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
 
+#include <new>
+
 namespace linuxdrm {
+    /// One refcounted GEM object shared by DRM file handles and exported fds.
+    class shared_object final {
+        public:
+        enum class kind : u8 {
+            surface,
+            gpu,
+        };
+
+        static shared_object* create() {
+            auto allocated = astia::mm::heap::alloc(sizeof(shared_object));
+            if (!allocated)
+                return nullptr;
+
+            auto* object = ::new (static_cast<void*>(allocated.value)) shared_object();
+
+            object->_refs = 1;
+
+            return object;
+        }
+
+        void retain() {
+            (void) __atomic_add_fetch(&_refs, 1, __ATOMIC_RELAXED);
+        }
+
+        void release() {
+            if (__atomic_sub_fetch(&_refs, 1, __ATOMIC_ACQ_REL) != 0)
+                return;
+
+            this->~shared_object();
+            astia::mm::heap::free(this);
+        }
+
+        ~shared_object() {
+            if (_kind == kind::gpu && _gpu_handle != 0) {
+                auto* device = astia::gfx::primary();
+                if (device != nullptr)
+                    device->destroy_gpu_object(_gpu_handle);
+            }
+        }
+
+        kind                _kind = kind::surface;
+        astia::gfx::surface _surface{};
+        u32                 _gpu_handle  = 0;
+        u32                 _resource_id = 0;
+        u32                 _memory      = 0;
+        u64                 _size        = 0;
+
+        private:
+        u32 _refs = 0;
+    };
+
     namespace {
         class user_memory_adapter final : public drm_user_memory {
             public:
@@ -20,6 +74,169 @@ namespace linuxdrm {
 
             private:
             astia::fs::ioctl_user_access& _access;
+        };
+
+        constexpr u32 max_export_files = 256;
+
+        struct export_entry {
+            const astia::fs::file* file   = nullptr;
+            shared_object*         object = nullptr;
+        };
+
+        export_entry export_entries[max_export_files]{};
+        u8           export_table_lock = 0;
+
+        void lock_export_table() {
+            while (__atomic_exchange_n(&export_table_lock, 1, __ATOMIC_ACQUIRE) != 0) {
+            }
+        }
+
+        void unlock_export_table() {
+            __atomic_store_n(&export_table_lock, 0, __ATOMIC_RELEASE);
+        }
+
+        bool register_export_file(const astia::fs::file* file, shared_object* object) {
+            lock_export_table();
+
+            bool registered = false;
+
+            for (export_entry& entry : export_entries) {
+                if (entry.file != nullptr)
+                    continue;
+
+                entry.file   = file;
+                entry.object = object;
+                registered   = true;
+
+                break;
+            }
+
+            unlock_export_table();
+
+            return registered;
+        }
+
+        void unregister_export_file(const astia::fs::file* file) {
+            lock_export_table();
+
+            for (export_entry& entry : export_entries) {
+                if (entry.file == file) {
+                    entry = {};
+
+                    break;
+                }
+            }
+
+            unlock_export_table();
+        }
+
+        shared_object* retain_export_object(const astia::fs::file* file) {
+            lock_export_table();
+
+            shared_object* object = nullptr;
+
+            for (const export_entry& entry : export_entries) {
+                if (entry.file == file && entry.object != nullptr) {
+                    object = entry.object;
+
+                    object->retain();
+
+                    break;
+                }
+            }
+
+            unlock_export_table();
+
+            return object;
+        }
+
+        astia::mm::phys_region* retained_object_region(shared_object& object) {
+            auto* device = astia::gfx::primary();
+            if (device == nullptr)
+                return nullptr;
+
+            astia::mm::phys_region* region = nullptr;
+
+            if (object._kind == shared_object::kind::surface)
+                region = device->surface_region(object._surface.handle());
+            else
+                region = device->gpu_object_region(object._gpu_handle);
+
+            if (region == nullptr || !region->retain_ref())
+                return nullptr;
+
+            return region;
+        }
+
+        class drm_prime_file final : public astia::fs::file, public astia::fs::mappable {
+            public:
+            explicit drm_prime_file(shared_object* object) : _object(object) {
+                if (_object != nullptr)
+                    _object->retain();
+
+                _registered = register_export_file(this, _object);
+            }
+
+            ~drm_prime_file() override {
+                if (_registered)
+                    unregister_export_file(this);
+
+                if (_object != nullptr)
+                    _object->release();
+            }
+
+            drm_prime_file(const drm_prime_file&)            = delete;
+            drm_prime_file& operator=(const drm_prime_file&) = delete;
+
+            astia::optional<astia::fs::mappable&> as_mappable() override {
+                return *this;
+            }
+
+            bool registered() const {
+                return _registered;
+            }
+
+            astia::fs::file_mode mode() const override {
+                return astia::fs::file_mode(astia::fs::file_type::character,
+                                            astia::fs::file_permissions{0666});
+            }
+
+            long size() const override {
+                return _object == nullptr ? 0 : static_cast<long>(_object->_size);
+            }
+
+            astia::mm::phys_region* memory_region() override {
+                astia::u64 offset = 0;
+
+                return mapping_at(0, offset);
+            }
+
+            astia::mm::phys_region* mapping_at(astia::u64  file_offset,
+                                               astia::u64& region_offset) override {
+                if (_object == nullptr || file_offset >= _object->_size)
+                    return nullptr;
+
+                if ((file_offset % astia::mm::phys_region::frame_size) != 0)
+                    return nullptr;
+
+                auto* region = retained_object_region(*_object);
+                if (region == nullptr)
+                    return nullptr;
+
+                region_offset = file_offset;
+
+                return region;
+            }
+
+            astia::core::task<astia::i64> sync_mapping(astia::mm::phys_region*,
+                                                       astia::u64, astia::u64, astia::u32,
+                                                       astia::core::cltoken) override {
+                co_return 0;
+            }
+
+            private:
+            shared_object* _object     = nullptr;
+            bool           _registered = false;
         };
     } // namespace
 
@@ -45,7 +262,7 @@ namespace linuxdrm {
 
     gfx_backend::~gfx_backend() {
         for (object_slot& slot : _objects) {
-            if (slot.kind != slot_kind::none && slot.token != 0)
+            if (slot.object != nullptr && slot.token != 0)
                 destroy_object(slot.token);
         }
 
@@ -256,7 +473,7 @@ namespace linuxdrm {
         u32 slot_index = max_objects;
 
         for (u32 index = 0; index < max_objects; ++index) {
-            if (_objects[index].kind == slot_kind::none) {
+            if (_objects[index].object == nullptr) {
                 slot_index = index;
 
                 break;
@@ -280,15 +497,22 @@ namespace linuxdrm {
         if (!created)
             return false;
 
+        shared_object* object = shared_object::create();
+        if (object == nullptr)
+            return false;
+
+        object->_kind    = shared_object::kind::surface;
+        object->_surface = static_cast<astia::gfx::surface&&>(created.value);
+        object->_size    = object->_surface.info().size;
+
         object_slot& slot = _objects[slot_index];
 
-        slot.kind    = slot_kind::surface;
-        slot.token   = slot_index + 1;
-        slot.surface = static_cast<astia::gfx::surface&&>(created.value);
+        slot.token  = slot_index + 1;
+        slot.object = object;
 
         out.token       = slot.token;
-        out.pitch       = slot.surface.info().pitch;
-        out.size        = slot.surface.info().size;
+        out.pitch       = object->_surface.info().pitch;
+        out.size        = object->_size;
         out.resource_id = 0;
         out.memory      = 0;
 
@@ -358,7 +582,7 @@ namespace linuxdrm {
         u32 slot_index = max_objects;
 
         for (u32 index = 0; index < max_objects; ++index) {
-            if (_objects[index].kind == slot_kind::none) {
+            if (_objects[index].object == nullptr) {
                 slot_index = index;
 
                 break;
@@ -371,20 +595,29 @@ namespace linuxdrm {
             return false;
         }
 
+        shared_object* shared = shared_object::create();
+        if (shared == nullptr) {
+            device->destroy_gpu_object(created.handle);
+
+            return false;
+        }
+
+        shared->_kind        = shared_object::kind::gpu;
+        shared->_gpu_handle  = created.handle;
+        shared->_resource_id = created.resource_id;
+        shared->_memory      = desc.memory;
+        shared->_size        = created.size;
+
         object_slot& slot = _objects[slot_index];
 
-        slot.kind        = slot_kind::gpu;
-        slot.token       = slot_index + 1;
-        slot.resource_id = created.resource_id;
-        slot.memory      = desc.memory;
-        slot.size        = created.size;
-        slot.gpu_handle  = created.handle;
+        slot.token  = slot_index + 1;
+        slot.object = shared;
 
         out.token       = slot.token;
         out.pitch       = 0;
-        out.resource_id = slot.resource_id;
-        out.memory      = slot.memory;
-        out.size        = slot.size;
+        out.resource_id = shared->_resource_id;
+        out.memory      = shared->_memory;
+        out.size        = shared->_size;
 
         return true;
     }
@@ -394,20 +627,22 @@ namespace linuxdrm {
             return false;
 
         for (const object_slot& slot : _objects) {
-            if (slot.kind == slot_kind::none || slot.token != token)
+            if (slot.object == nullptr || slot.token != token)
                 continue;
 
-            out.token       = slot.token;
-            out.resource_id = slot.resource_id;
-            out.memory      = slot.memory;
+            const shared_object& object = *slot.object;
 
-            if (slot.kind == slot_kind::surface) {
-                out.pitch = slot.surface.info().pitch;
-                out.size  = slot.surface.info().size;
+            out.token       = slot.token;
+            out.resource_id = object._resource_id;
+            out.memory      = object._memory;
+
+            if (object._kind == shared_object::kind::surface) {
+                out.pitch = object._surface.info().pitch;
+                out.size  = object._surface.info().size;
             }
             else {
                 out.pitch = 0;
-                out.size  = slot.size;
+                out.size  = object._size;
             }
 
             return true;
@@ -421,20 +656,88 @@ namespace linuxdrm {
             return;
 
         for (object_slot& slot : _objects) {
-            if (slot.kind == slot_kind::none || slot.token != token)
+            if (slot.object == nullptr || slot.token != token)
                 continue;
 
-            if (slot.kind == slot_kind::gpu) {
-                auto* device = astia::gfx::primary();
+            shared_object* object = slot.object;
 
-                if (device != nullptr && slot.gpu_handle != 0)
-                    device->destroy_gpu_object(slot.gpu_handle);
-            }
+            slot = {};
 
-            slot = object_slot{};
+            object->release();
 
             return;
         }
+    }
+
+    i64 gfx_backend::export_object_fd(u32 token, u32 flags) {
+        (void) flags;
+
+        object_slot* found = nullptr;
+
+        for (object_slot& slot : _objects) {
+            if (slot.object != nullptr && slot.token == token) {
+                found = &slot;
+
+                break;
+            }
+        }
+
+        if (found == nullptr)
+            return -2;
+
+        auto file = astia::mm::share<drm_prime_file>(found->object);
+        if (!file)
+            return -12;
+
+        if (!file->registered())
+            return -28;
+
+        astia::mm::shptr<astia::fs::file> base = file;
+
+        const astia::i32 fd = astia::gfx::install_descriptor(
+            base, static_cast<astia::u32>(astia::fs::open_file_status_flags::readwrite));
+
+        if (fd < 0)
+            return fd;
+
+        return fd;
+    }
+
+    i64 gfx_backend::import_object_fd(i32 fd, u32& token) {
+        if (fd < 0)
+            return -9;
+
+        auto file = astia::gfx::resolve_descriptor(fd);
+        if (!file)
+            return -9;
+
+        shared_object* object = retain_export_object(file.get());
+        if (object == nullptr)
+            return -22;
+
+        u32 slot_index = max_objects;
+
+        for (u32 index = 0; index < max_objects; ++index) {
+            if (_objects[index].object == nullptr) {
+                slot_index = index;
+
+                break;
+            }
+        }
+
+        if (slot_index == max_objects) {
+            object->release();
+
+            return -28;
+        }
+
+        object_slot& slot = _objects[slot_index];
+
+        slot.token  = slot_index + 1;
+        slot.object = object;
+        token       = slot.token;
+
+        return 0;
     }
 
     i64 gfx_backend::submit(const drm_submit_desc& desc, const drm_user_memory& user) {
@@ -504,7 +807,7 @@ namespace linuxdrm {
         object_slot* found = nullptr;
 
         for (object_slot& slot : _objects) {
-            if (slot.kind != slot_kind::none && slot.token == token) {
+            if (slot.object != nullptr && slot.token == token) {
                 found = &slot;
 
                 break;
@@ -514,18 +817,8 @@ namespace linuxdrm {
         if (found == nullptr)
             return nullptr;
 
-        auto* device = astia::gfx::primary();
-        if (device == nullptr)
-            return nullptr;
-
-        astia::mm::phys_region* region = nullptr;
-
-        if (found->kind == slot_kind::surface)
-            region = device->surface_region(found->surface.handle());
-        else if (found->kind == slot_kind::gpu)
-            region = device->gpu_object_region(found->gpu_handle);
-
-        if (region == nullptr || !region->retain_ref())
+        astia::mm::phys_region* region = retained_object_region(*found->object);
+        if (region == nullptr)
             return nullptr;
 
         region_offset = 0;

@@ -25,6 +25,8 @@ using linuxdrm::drm::ioctl_get_unique;
 using linuxdrm::drm::ioctl_mode_create_dumb;
 using linuxdrm::drm::ioctl_mode_destroy_dumb;
 using linuxdrm::drm::ioctl_mode_map_dumb;
+using linuxdrm::drm::ioctl_prime_fd_to_handle;
+using linuxdrm::drm::ioctl_prime_handle_to_fd;
 using linuxdrm::drm::ioctl_syncobj_create;
 using linuxdrm::drm::ioctl_syncobj_destroy;
 using linuxdrm::drm::ioctl_syncobj_handle_to_fd;
@@ -47,6 +49,7 @@ using linuxdrm::drm::ioctl_virtgpu_wait;
 using linuxdrm::drm::mode_create_dumb;
 using linuxdrm::drm::mode_destroy_dumb;
 using linuxdrm::drm::mode_map_dumb;
+using linuxdrm::drm::prime_handle;
 using linuxdrm::drm::syncobj_array;
 using linuxdrm::drm::syncobj_create;
 using linuxdrm::drm::syncobj_destroy;
@@ -106,6 +109,14 @@ namespace {
         linuxdrm::u32 last_blob_flags    = 0;
         linuxdrm::u64 last_blob_id       = 0;
         linuxdrm::u32 blob_created       = 0;
+        bool          fail_export        = false;
+        bool          fail_import        = false;
+        bool          import_has_token   = true;
+        linuxdrm::u32 last_export_token  = 0;
+        linuxdrm::u32 last_export_flags  = 0;
+        linuxdrm::i32 last_import_fd     = -1;
+        linuxdrm::u32 import_token       = 999;
+        linuxdrm::i64 export_fd          = 42;
         linuxdrm::u32 submit_calls       = 0;
         linuxdrm::u32 last_submit_size   = 0;
         linuxdrm::u8  last_submit_bytes[64]{};
@@ -242,6 +253,29 @@ namespace {
             return true;
         }
 
+        linuxdrm::i64 export_object_fd(linuxdrm::u32 token,
+                                       linuxdrm::u32 flags) override {
+            last_export_token = token;
+            last_export_flags = flags;
+
+            if (fail_export)
+                return -13;
+
+            return export_fd;
+        }
+
+        linuxdrm::i64 import_object_fd(linuxdrm::i32 fd, linuxdrm::u32& token) override {
+            last_import_fd = fd;
+
+            if (fail_import)
+                return -9;
+
+            if (import_has_token)
+                token = import_token;
+
+            return 0;
+        }
+
         linuxdrm::i64 submit(const linuxdrm::drm_submit_desc& desc,
                              const linuxdrm::drm_user_memory& user) override {
             ++submit_calls;
@@ -321,6 +355,7 @@ int main() {
     check(sizeof(unique) == 16, "unique layout size");
     check(sizeof(get_cap) == 16, "get_cap layout size");
     check(sizeof(gem_close) == 8, "gem_close layout size");
+    check(sizeof(prime_handle) == 12, "prime_handle layout size");
     check(sizeof(mode_create_dumb) == 32, "mode_create_dumb layout size");
     check(sizeof(mode_map_dumb) == 16, "mode_map_dumb layout size");
     check(sizeof(mode_destroy_dumb) == 4, "mode_destroy_dumb layout size");
@@ -334,6 +369,8 @@ int main() {
     check(sizeof(virtgpu_3d_wait) == 8, "wait layout size");
     check(sizeof(virtgpu_execbuffer) == 64, "execbuffer layout size");
     check(ioctl_gem_close == 0x40086409u, "DRM_IOCTL_GEM_CLOSE encoding");
+    check(ioctl_prime_handle_to_fd == 0xC00C642Du, "PRIME handle_to_fd encoding");
+    check(ioctl_prime_fd_to_handle == 0xC00C642Eu, "PRIME fd_to_handle encoding");
     check(ioctl_mode_create_dumb == 0xC02064B2u, "create dumb encoding");
     check(ioctl_mode_map_dumb == 0xC01064B3u, "map dumb encoding");
     check(ioctl_mode_destroy_dumb == 0x400464B4u, "destroy dumb encoding");
@@ -413,6 +450,12 @@ int main() {
     check(core.ioctl_layout(ioctl_gem_close, layout) &&
               layout.size == sizeof(gem_close) && layout.input && !layout.output,
           "gem close layout");
+    check(core.ioctl_layout(ioctl_prime_handle_to_fd, layout) &&
+              layout.size == sizeof(prime_handle) && layout.input && layout.output,
+          "prime handle_to_fd layout");
+    check(core.ioctl_layout(ioctl_prime_fd_to_handle, layout) &&
+              layout.size == sizeof(prime_handle) && layout.input && layout.output,
+          "prime fd_to_handle layout");
     check(core.ioctl_layout(ioctl_mode_destroy_dumb, layout) &&
               layout.size == sizeof(mode_destroy_dumb) && layout.input && !layout.output,
           "destroy dumb layout");
@@ -986,6 +1029,12 @@ int main() {
     check(core.ioctl(ioctl_gem_close, &blob_close, sizeof blob_close, memory) == 0,
           "GEM_CLOSE closes blob handle");
 
+    cap_value.capability = linuxdrm::drm::cap_prime;
+
+    check(core.ioctl(ioctl_get_cap, &cap_value, sizeof cap_value, memory) == 0,
+          "GET_CAP prime succeeds");
+    check(cap_value.value == 3, "PRIME import and export are advertised");
+
     cap_value.capability = linuxdrm::drm::cap_syncobj;
 
     check(core.ioctl(ioctl_get_cap, &cap_value, sizeof cap_value, memory) == 0,
@@ -1272,6 +1321,76 @@ int main() {
 
     blob.cmd_size = 0;
     blob.cmd      = 0;
+
+    mode_create_dumb prime_dumb{};
+
+    prime_dumb.width  = 4;
+    prime_dumb.height = 2;
+    prime_dumb.bpp    = 32;
+
+    check(core.ioctl(ioctl_mode_create_dumb, &prime_dumb, sizeof prime_dumb, memory) == 0,
+          "create dumb for PRIME export");
+
+    prime_handle prime{};
+
+    prime.handle = prime_dumb.handle;
+    prime.flags  = 2;
+
+    check(core.ioctl(ioctl_prime_handle_to_fd, &prime, sizeof prime, memory) == 0,
+          "PRIME_HANDLE_TO_FD succeeds");
+    check(prime.fd == 42 && backend.last_export_token != 0 &&
+              backend.last_export_flags == 2,
+          "PRIME export forwards token and flags");
+
+    backend.fail_export = true;
+
+    check(core.ioctl(ioctl_prime_handle_to_fd, &prime, sizeof prime, memory) == -13,
+          "PRIME_HANDLE_TO_FD propagates backend failure");
+
+    backend.fail_export = false;
+
+    prime.handle = 0xffff;
+
+    check(core.ioctl(ioctl_prime_handle_to_fd, &prime, sizeof prime, memory) == -2,
+          "PRIME_HANDLE_TO_FD rejects unknown handle");
+
+    prime_handle import{};
+
+    import.fd = 42;
+
+    check(core.ioctl(ioctl_prime_fd_to_handle, &import, sizeof import, memory) == 0,
+          "PRIME_FD_TO_HANDLE succeeds");
+    check(import.handle != 0 && backend.last_import_fd == 42 &&
+              core.token_for(import.handle) == 999,
+          "PRIME import creates a handle for the resolved token");
+
+    const linuxdrm::u32 imported_handle = import.handle;
+
+    import.fd           = 43;
+    backend.fail_import = true;
+
+    check(core.ioctl(ioctl_prime_fd_to_handle, &import, sizeof import, memory) == -9,
+          "PRIME_FD_TO_HANDLE propagates bad fd");
+
+    backend.fail_import      = false;
+    backend.import_has_token = false;
+
+    check(core.ioctl(ioctl_prime_fd_to_handle, &import, sizeof import, memory) == -22,
+          "PRIME_FD_TO_HANDLE rejects a file without a token");
+
+    backend.import_has_token = true;
+
+    gem_close prime_close{};
+
+    prime_close.handle = imported_handle;
+
+    check(core.ioctl(ioctl_gem_close, &prime_close, sizeof prime_close, memory) == 0,
+          "close imported PRIME handle");
+
+    prime_close.handle = prime_dumb.handle;
+
+    check(core.ioctl(ioctl_gem_close, &prime_close, sizeof prime_close, memory) == 0,
+          "close exported PRIME handle");
 
     if (failures != 0) {
         printf("linuxdrm unit: %d failure(s)\n", failures);

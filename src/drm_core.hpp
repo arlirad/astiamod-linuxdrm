@@ -4,6 +4,7 @@
 #include "handle_map.hpp"
 
 namespace linuxdrm {
+    using drm::i32;
     using drm::i64;
     using drm::u16;
     using drm::u32;
@@ -121,6 +122,20 @@ namespace linuxdrm {
         virtual i64 submit(const drm_submit_desc& desc, const drm_user_memory& user) {
             (void) desc;
             (void) user;
+
+            return -38;
+        }
+
+        virtual i64 export_object_fd(u32 token, u32 flags) {
+            (void) token;
+            (void) flags;
+
+            return -38;
+        }
+
+        virtual i64 import_object_fd(i32 fd, u32& token) {
+            (void) fd;
+            (void) token;
 
             return -38;
         }

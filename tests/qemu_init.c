@@ -35,6 +35,12 @@ struct drm_gem_close {
     uint32_t pad;
 };
 
+struct drm_prime_handle {
+    uint32_t handle;
+    uint32_t flags;
+    int32_t  fd;
+};
+
 struct drm_mode_create_dumb {
     uint32_t height;
     uint32_t width;
@@ -167,6 +173,8 @@ struct drm_syncobj_timeline_array {
 
 #define DRM_IOCTL_VERSION _IOWR('d', 0x00, struct drm_version)
 #define DRM_IOCTL_GEM_CLOSE _IOW('d', 0x09, struct drm_gem_close)
+#define DRM_IOCTL_PRIME_HANDLE_TO_FD _IOWR('d', 0x2d, struct drm_prime_handle)
+#define DRM_IOCTL_PRIME_FD_TO_HANDLE _IOWR('d', 0x2e, struct drm_prime_handle)
 #define DRM_IOCTL_GET_CAP _IOWR('d', 0x0c, struct drm_get_cap)
 #define DRM_IOCTL_MODE_CREATE_DUMB _IOWR('d', 0xB2, struct drm_mode_create_dumb)
 #define DRM_IOCTL_MODE_MAP_DUMB _IOWR('d', 0xB3, struct drm_mode_map_dumb)
@@ -553,6 +561,38 @@ int main(void) {
                 errno != ENOENT)
                 return fail("blob handle leaked across open files", errno);
 
+            struct drm_prime_handle prime = {};
+
+            prime.handle = blob.bo_handle;
+
+            if (ioctl(fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &prime) != 0 || prime.fd < 0)
+                return fail("PRIME_HANDLE_TO_FD", errno);
+
+            unsigned char* prime_mapped =
+                mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, prime.fd, 0);
+            if (prime_mapped == MAP_FAILED)
+                return fail("mmap PRIME fd", errno);
+
+            if (prime_mapped[0] != 0x3c || prime_mapped[4095] != 0xc3)
+                return fail("PRIME fd did not see shared contents", prime_mapped[0]);
+
+            struct drm_prime_handle imported = {};
+
+            imported.fd = prime.fd;
+
+            if (ioctl(second_fd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &imported) != 0 ||
+                imported.handle == 0)
+                return fail("PRIME_FD_TO_HANDLE", errno);
+
+            struct drm_virtgpu_resource_info imported_info = {};
+
+            imported_info.bo_handle = imported.handle;
+
+            if (ioctl(second_fd, DRM_IOCTL_VIRTGPU_RESOURCE_INFO, &imported_info) != 0 ||
+                imported_info.res_handle != blob.res_handle ||
+                imported_info.size != 4096 || imported_info.blob_mem != 4)
+                return fail("imported PRIME resource info", (long) imported_info.size);
+
             close(second_fd);
 
             struct drm_gem_close blob_close = {};
@@ -561,6 +601,14 @@ int main(void) {
 
             if (ioctl(fd, DRM_IOCTL_GEM_CLOSE, &blob_close) != 0)
                 return fail("GEM_CLOSE blob", errno);
+
+            if (prime_mapped[0] != 0x3c || prime_mapped[4095] != 0xc3)
+                return fail("PRIME fd lost contents after handle close", prime_mapped[0]);
+
+            if (munmap(prime_mapped, 4096) != 0)
+                return fail("munmap PRIME fd", errno);
+
+            close(prime.fd);
 
             if (ioctl(fd, DRM_IOCTL_VIRTGPU_RESOURCE_INFO, &info) != -1 ||
                 errno != ENOENT)
