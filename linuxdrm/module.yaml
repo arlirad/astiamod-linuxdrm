@@ -1,0 +1,7 @@
+name: linuxdrm
+load: linuxdrm.km
+# The front end attaches to the kernel's primary gfx device instead of
+# probing hardware itself, so devd does not autoload it on a PCI match.
+autoload: false
+provides:
+  - drm

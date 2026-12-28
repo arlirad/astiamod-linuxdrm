@@ -1,0 +1,5 @@
+build/
+build-*/
+tests/build/
+*.o
+*.km
