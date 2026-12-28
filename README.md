@@ -14,9 +14,11 @@ is in [`docs/design.md`](docs/design.md).
 
 ## Status
 
-Scaffold: the ABI constants and handle table are host-tested, and the module
-builds as an ET_REL `linuxdrm.km` against the Astia kernel headers.  The DRM
-front end and the extended `gfx::device` operations land with the milestones
+The module registers the `/dev/dri` directory and the `/dev/dri/renderD128`
+render node, and implements the first DRM core requests over `gfx::device`:
+`DRM_IOCTL_VERSION`, `DRM_IOCTL_GET_UNIQUE`, and `DRM_IOCTL_GET_CAP`.  The DRM
+core is host-tested with a fake backend/user-memory adapter; GEM objects,
+fences, PRIME sharing, mmap and the virtio-gpu adapter follow the milestones
 in the design.
 
 ## Layout
@@ -25,6 +27,8 @@ in the design.
 linuxdrm/               module manifest and kernel CMake integration
 src/                    module sources and headers
   drm_uapi.hpp          DRM request encoding and ABI layouts
+  drm_core.hpp/.cpp     DRM request dispatch over a backend/user-memory seam
+  linuxdrm_file.hpp/.cpp /dev/dri/renderD128 file and gfx adapter
   handle_map.hpp        per-open handle table
   module_main.cpp       module entry point
 tests/                  host unit tests and module import allowlist

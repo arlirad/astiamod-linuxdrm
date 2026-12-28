@@ -12,13 +12,41 @@ symbols=$("$nm" -u "$object" | awk 'NF { print $NF }' | LC_ALL=C sort -u)
 
 # The common front end talks only to the public module surface and the
 # kernel gfx/log exports.  Hardware access stays behind astia::gfx::device.
-allowed='_ZN5astia3log6detail4emitENS0_5levelEPKcj
-_ZN5astia3log6detail6numberENS0_5levelEyjb
+allowed='atexit
+_ZdlPv
+_ZdlPvm
+_ZN5astia2fs20register_device_nodeERKNS0_22device_node_descriptorERNS0_18device_node_handleE
+_ZN5astia2fs22unregister_device_nodeENS0_18device_node_handleE
+_ZN5astia2fs4file11chmod_asyncENS0_16file_permissionsE
+_ZN5astia2fs4file11chown_asyncENS_9domain_idINS_7uid_tagEEENS2_INS_7gid_tagEEE
+_ZN5astia2fs4file11touch_asyncERKNS0_15file_timestampsE
+_ZN5astia2fs4file28acquire_controlling_terminalEi
+_ZN5astia2fs4file5chmodENS0_16file_permissionsE
+_ZN5astia2fs4file5chownENS_9domain_idINS_7uid_tagEEENS2_INS_7gid_tagEEE
+_ZN5astia2fs4file5closeEj
+_ZN5astia2fs4file5touchERKNS0_15file_timestampsE
+_ZN5astia2fs4file6cancelERNS_2io7requestE
+_ZN5astia2fs4file6submitERNS_2io7requestE
+_ZN5astia2fs4file8accessedEv
+_ZN5astia2fs4file9duplicateEj
+_ZN5astia2fs4fileD2Ev
+_ZN5astia2io13request_queue7serviceEv
+_ZN5astia3gfx7primaryEv
+_ZN5astia3log6detail4emitENS0_5levelEPKcj
 _ZN5astia3log6detail6prefixERNS1_14record_builderENS0_5levelEPKcj
 _ZN5astia6module13make_residentEv
+_ZNK5astia2fs4file10block_sizeEv
+_ZNK5astia2fs4file10mtime_nsecEv
+_ZNK5astia2fs4file10timestampsEv
+_ZNK5astia2fs4file3gidEv
+_ZNK5astia2fs4file3uidEv
+_ZNK5astia2fs4file4sizeEv
+_ZNK5astia2fs4file5inodeEv
+_ZNK5astia2fs4file5nlinkEv
+_ZNK5astia2fs4file9mtime_secEv
 _Znwm
-_Znwj
-_ZdlPv
+_ZnwmRKSt9nothrow_t
+_ZSt7nothrow
 memcpy
 memset
 memmove'
@@ -33,7 +61,11 @@ done
 
 for required in \
     _ZN5astia3log6detail4emitENS0_5levelEPKcj \
-    _ZN5astia3log6detail6prefixERNS1_14record_builderENS0_5levelEPKcj; do
+    _ZN5astia3log6detail6prefixERNS1_14record_builderENS0_5levelEPKcj \
+    _ZN5astia6module13make_residentEv \
+    _ZN5astia2fs20register_device_nodeERKNS0_22device_node_descriptorERNS0_18device_node_handleE \
+    _ZN5astia2fs22unregister_device_nodeENS0_18device_node_handleE \
+    _ZN5astia3gfx7primaryEv; do
     if ! printf '%s\n' "$symbols" | grep -qxF "$required"; then
         printf 'missing required module import: %s\n' "$required" >&2
         fail=1

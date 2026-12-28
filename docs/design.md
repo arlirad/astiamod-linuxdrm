@@ -47,6 +47,8 @@ linuxdrm/
   CMakeLists.txt     kernel module + host unit build integration
 src/
   drm_uapi.hpp       Linux DRM request encoding and struct layouts
+  drm_core.hpp/.cpp  DRM request dispatch over backend/user-memory seams
+  linuxdrm_file.*    /dev/dri/renderD128 file and gfx::device adapter
   handle_map.hpp     bounded per-open handle table
   module_main.cpp    module entry point
   core/              drm_file, object/fence tables, ioctl dispatch (M2)
