@@ -1243,6 +1243,36 @@ int main() {
               -2,
           "SYNCOBJ_DESTROY rejects unknown handle");
 
+    blob.blob_mem   = linuxdrm::drm::blob_mem_guest_vram;
+    blob.blob_flags = linuxdrm::drm::blob_flag_use_mappable;
+    blob.blob_id    = 0x1122334455667788ULL;
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) == 0,
+          "CREATE_BLOB guest vram succeeds");
+    check(backend.last_blob_memory == linuxdrm::drm::blob_mem_guest_vram &&
+              backend.last_blob_id == 0x1122334455667788ULL,
+          "CREATE_BLOB forwards guest vram memory type and blob id");
+
+    const linuxdrm::u32 vram_blob_handle = blob.bo_handle;
+
+    check(vram_blob_handle != 0, "CREATE_BLOB guest vram returns a handle");
+
+    linuxdrm::u8 init_command[4] = {9, 8, 7, 6};
+
+    const linuxdrm::u32 submits_before = backend.submit_calls;
+
+    blob.cmd_size = sizeof init_command;
+    blob.cmd      = reinterpret_cast<linuxdrm::u64>(init_command);
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) == 0,
+          "CREATE_BLOB guest vram with init command succeeds");
+    check(backend.submit_calls == submits_before + 1 && backend.last_submit_size == 4 &&
+              memcmp(backend.last_submit_bytes, init_command, 4) == 0,
+          "CREATE_BLOB submits the init command before creating the blob");
+
+    blob.cmd_size = 0;
+    blob.cmd      = 0;
+
     if (failures != 0) {
         printf("linuxdrm unit: %d failure(s)\n", failures);
 

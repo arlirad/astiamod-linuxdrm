@@ -623,7 +623,8 @@ namespace linuxdrm {
 
             const bool guest_memory = args->blob_mem == drm::blob_mem_guest ||
                                       args->blob_mem == drm::blob_mem_guest_vram;
-            if (guest_memory) {
+
+            if (args->blob_mem == drm::blob_mem_guest) {
                 if (args->blob_id != 0 || args->cmd_size != 0)
                     return error_inval;
             }
