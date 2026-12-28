@@ -42,13 +42,13 @@ compile() {
         -DASTIA_MODULE_ET_REL=1 \
         -Wall -Wextra -Werror -pedantic \
         -I"$kernel/include" -I"$kernel/include/arch/$arch" \
-        -I"$root/linuxdrm" \
+        -I"$root/src" \
         "$@"
 }
 
 objects=
 
-for source in "$root"/linuxdrm/*.cpp; do
+for source in "$root"/src/*.cpp; do
     object=$out/obj/$(basename "$source" .cpp).o
     compile -c "$source" -o "$object"
     objects="$objects $object"

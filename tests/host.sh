@@ -11,7 +11,7 @@ mkdir -p "$build"
 
 # shellcheck disable=SC2086
 "$cxx" -std=c++20 -Wall -Wextra -Werror -pedantic $cxxflags \
-    -I"$root/linuxdrm" \
+    -I"$root/src" \
     "$root/tests/linuxdrm_unit.cpp" \
     -o "$build/linuxdrm-unit"
 

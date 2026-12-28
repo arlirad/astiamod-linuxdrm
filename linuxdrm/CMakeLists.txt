@@ -1,5 +1,8 @@
 include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 
+get_filename_component(ASTIA_LINUXDRM_SOURCE_DIR
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src" ABSOLUTE)
+
 set(ASTIA_LINUXDRM_SOURCES
         module_main.cpp)
 
@@ -11,9 +14,9 @@ set(ASTIA_LINUXDRM_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp)
 
 set(ASTIA_LINUXDRM_LOCAL_HEADERS
-        ${CMAKE_CURRENT_SOURCE_DIR}/drm_uapi.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/handle_map.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/module.hpp)
+        ${ASTIA_LINUXDRM_SOURCE_DIR}/drm_uapi.hpp
+        ${ASTIA_LINUXDRM_SOURCE_DIR}/handle_map.hpp
+        ${ASTIA_LINUXDRM_SOURCE_DIR}/module.hpp)
 
 set(ASTIA_LINUXDRM_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/linuxdrm.km)
 set(ASTIA_LINUXDRM_OBJECTS)
@@ -23,7 +26,7 @@ foreach(_astia_linuxdrm_source IN LISTS ASTIA_LINUXDRM_SOURCES)
     set(_astia_linuxdrm_object ${CMAKE_CURRENT_BINARY_DIR}/${_astia_linuxdrm_name}.module.o)
     astia_add_module_object(
             OUTPUT ${_astia_linuxdrm_object}
-            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_linuxdrm_source}
+            SOURCE ${ASTIA_LINUXDRM_SOURCE_DIR}/${_astia_linuxdrm_source}
             COMPILE_OPTIONS
                     -std=c++20 -O2
                     -ffreestanding -fno-builtin -fno-pic -fno-pie
@@ -33,7 +36,7 @@ foreach(_astia_linuxdrm_source IN LISTS ASTIA_LINUXDRM_SOURCES)
                     -fno-use-cxa-atexit -DASTIA_MODULE_ET_REL=1
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
-                    -I${CMAKE_CURRENT_SOURCE_DIR}
+                    -I${ASTIA_LINUXDRM_SOURCE_DIR}
             DEPENDS ${ASTIA_LINUXDRM_ABI_HEADERS}
                     ${ASTIA_LINUXDRM_LOCAL_HEADERS}
             COMMENT "Compiling linuxdrm module ${_astia_linuxdrm_source}")
@@ -57,7 +60,7 @@ astia_add_host_unit(
         OUTPUT ${ASTIA_LINUXDRM_UNIT}
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
-                -I${CMAKE_CURRENT_SOURCE_DIR}
+                -I${ASTIA_LINUXDRM_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../tests/linuxdrm_unit.cpp
         DEPENDS ${ASTIA_LINUXDRM_LOCAL_HEADERS})
 add_custom_target(linuxdrm_unit_target ALL DEPENDS ${ASTIA_LINUXDRM_UNIT})
