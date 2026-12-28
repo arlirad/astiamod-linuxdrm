@@ -6,6 +6,8 @@
 #include "drm_core.hpp"
 
 namespace linuxdrm {
+    class shared_object;
+
     /// DRM backend backed by the kernel's primary gfx::device.
     class gfx_backend final : public drm_backend {
         public:
@@ -22,26 +24,17 @@ namespace linuxdrm {
         bool        create_blob(const drm_blob_desc& desc, drm_object_info& out) override;
         bool        create_context(const drm_context_desc& desc) override;
         i64 submit(const drm_submit_desc& desc, const drm_user_memory& user) override;
+        i64 export_object_fd(u32 token, u32 flags) override;
+        i64 import_object_fd(i32 fd, u32& token) override;
 
         astia::mm::phys_region* region_for(u32 token, u64& region_offset);
 
         private:
         static constexpr u32 max_objects = 256;
 
-        enum class slot_kind : u8 {
-            none,
-            surface,
-            gpu,
-        };
-
         struct object_slot {
-            slot_kind           kind        = slot_kind::none;
-            u32                 token       = 0;
-            u32                 resource_id = 0;
-            u32                 memory      = 0;
-            u64                 size        = 0;
-            u32                 gpu_handle  = 0;
-            astia::gfx::surface surface{};
+            u32            token  = 0;
+            shared_object* object = nullptr;
         };
 
         bool ensure_context();

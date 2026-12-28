@@ -92,6 +92,12 @@ namespace linuxdrm::drm {
         u32 pad;
     };
 
+    struct prime_handle {
+        u32 handle;
+        u32 flags;
+        i32 fd;
+    };
+
     struct mode_create_dumb {
         u32 height;
         u32 width;
@@ -263,6 +269,8 @@ namespace linuxdrm::drm {
     static_assert(__builtin_offsetof(unique, unique) == 8);
     static_assert(sizeof(get_cap) == 16);
     static_assert(sizeof(gem_close) == 8);
+    static_assert(sizeof(prime_handle) == 12);
+    static_assert(__builtin_offsetof(prime_handle, fd) == 8);
     static_assert(sizeof(virtgpu_getparam) == 16);
     static_assert(__builtin_offsetof(virtgpu_getparam, value) == 8);
     static_assert(sizeof(virtgpu_get_caps) == 24);
@@ -314,6 +322,8 @@ namespace linuxdrm::drm {
     constexpr u32 ioctl_version               = iowr<version>(0x00);
     constexpr u32 ioctl_get_unique            = iowr<unique>(0x01);
     constexpr u32 ioctl_gem_close             = iow<gem_close>(0x09);
+    constexpr u32 ioctl_prime_handle_to_fd    = iowr<prime_handle>(0x2d);
+    constexpr u32 ioctl_prime_fd_to_handle    = iowr<prime_handle>(0x2e);
     constexpr u32 ioctl_get_cap               = iowr<get_cap>(0x0c);
     constexpr u32 ioctl_mode_create_dumb      = iowr<mode_create_dumb>(0xB2);
     constexpr u32 ioctl_mode_map_dumb         = iowr<mode_map_dumb>(0xB3);
@@ -342,6 +352,8 @@ namespace linuxdrm::drm {
     static_assert(ioctl_version == 0xC0406400u);
     static_assert(ioctl_get_unique == 0xC0106401u);
     static_assert(ioctl_gem_close == 0x40086409u);
+    static_assert(ioctl_prime_handle_to_fd == 0xC00C642Du);
+    static_assert(ioctl_prime_fd_to_handle == 0xC00C642Eu);
     static_assert(ioctl_get_cap == 0xC010640Cu);
     static_assert(ioctl_mode_create_dumb == 0xC02064B2u);
     static_assert(ioctl_mode_map_dumb == 0xC01064B3u);
@@ -423,6 +435,8 @@ namespace linuxdrm::drm {
     constexpr u64 cap_prime                  = 0x05;
     constexpr u64 cap_timestamp_monotonic    = 0x06;
     constexpr u64 cap_async_page_flip        = 0x07;
+    constexpr u64 prime_cap_import           = 1;
+    constexpr u64 prime_cap_export           = 2;
     constexpr u64 cap_cursor_width           = 0x08;
     constexpr u64 cap_cursor_height          = 0x09;
     constexpr u64 cap_addfb2_modifiers       = 0x10;

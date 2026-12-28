@@ -158,6 +158,11 @@ namespace linuxdrm {
             layout = {sizeof(drm::virtgpu_execbuffer), true, true};
 
             return true;
+        case drm::ioctl_prime_handle_to_fd:
+        case drm::ioctl_prime_fd_to_handle:
+            layout = {sizeof(drm::prime_handle), true, true};
+
+            return true;
         case drm::ioctl_syncobj_create:
             layout = {sizeof(drm::syncobj_create), true, true};
 
@@ -289,7 +294,6 @@ namespace linuxdrm {
                 break;
             case drm::cap_vblank_high_crtc:
             case drm::cap_dumb_prefer_shadow:
-            case drm::cap_prime:
             case drm::cap_async_page_flip:
             case drm::cap_cursor_width:
             case drm::cap_cursor_height:
@@ -303,6 +307,9 @@ namespace linuxdrm {
             case drm::cap_syncobj:
             case drm::cap_syncobj_timeline:
                 value = 1;
+                break;
+            case drm::cap_prime:
+                value = drm::prime_cap_import | drm::prime_cap_export;
                 break;
             default:
                 return error_inval;
@@ -812,6 +819,53 @@ namespace linuxdrm {
                 if (slot != 0)
                     _syncobj_points[slot - 1] = 0;
             }
+
+            return 0;
+        }
+
+        case drm::ioctl_prime_handle_to_fd: {
+            if (size != sizeof(drm::prime_handle))
+                return error_inval;
+
+            auto* args = static_cast<drm::prime_handle*>(argp);
+
+            const u32 token = token_for(args->handle);
+
+            if (token == 0)
+                return error_noent;
+
+            const i64 fd = _backend.export_object_fd(token, args->flags);
+            if (fd < 0)
+                return fd;
+
+            args->fd = static_cast<i32>(fd);
+
+            return 0;
+        }
+
+        case drm::ioctl_prime_fd_to_handle: {
+            if (size != sizeof(drm::prime_handle))
+                return error_inval;
+
+            auto* args = static_cast<drm::prime_handle*>(argp);
+
+            u32       token  = 0;
+            const i64 result = _backend.import_object_fd(args->fd, token);
+
+            if (result < 0)
+                return result;
+
+            if (token == 0)
+                return error_inval;
+
+            const u32 handle = handles_.insert_new(token);
+            if (handle == 0) {
+                _backend.destroy_object(token);
+
+                return error_nospc;
+            }
+
+            args->handle = handle;
 
             return 0;
         }
