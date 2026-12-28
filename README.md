@@ -32,14 +32,26 @@ docs/design.md          architecture, kernel contracts and milestones
 
 ## Build
 
+Inside the kernel build, point `ASTIAMOD_LINUXDRM_DIR` at this checkout:
+
+```sh
+cmake -S . -B build -DASTIAMOD_LINUXDRM_DIR=/path/to/astiamod-linuxdrm ...
+cmake --build build --target linuxdrm_module
+```
+
+The kernel adds this directory, stages `linuxdrm/module.yaml` into the devd
+index, and builds `linuxdrm.km` plus the `linuxdrm_unit` host test.
+
+For a quick standalone module build without configuring the kernel:
+
 ```sh
 ASTIA_KERNEL_SOURCE_DIR=/path/to/astiakrn sh build.sh
 ```
 
-This compiles the module with the same freestanding x86_64 flags the in-tree
-modules use, links `build/linuxdrm.km` with `ld.lld -r`, and checks its
-imports against the public module surface.  The build is tied to the kernel
-headers it is compiled against, like any ET_REL module.
+Both paths compile with the same freestanding x86_64 flags the in-tree modules
+use and check `linuxdrm.km` imports against the public module surface.  The
+build is tied to the kernel headers it is compiled against, like any ET_REL
+module.
 
 ## Testing
 
