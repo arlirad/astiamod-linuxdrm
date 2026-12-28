@@ -154,6 +154,14 @@ struct drm_syncobj_array {
     uint32_t pad;
 };
 
+struct drm_syncobj_handle {
+    uint32_t handle;
+    uint32_t flags;
+    int32_t  fd;
+    uint32_t pad;
+    uint64_t point;
+};
+
 struct drm_syncobj_wait {
     uint64_t handles;
     int64_t  timeout_nsec;
@@ -182,6 +190,8 @@ struct drm_syncobj_timeline_array {
 #define DRM_IOCTL_VIRTGPU_MAP _IOWR('d', 0x41, struct drm_virtgpu_map)
 #define DRM_IOCTL_SYNCOBJ_CREATE _IOWR('d', 0xBF, struct drm_syncobj_create)
 #define DRM_IOCTL_SYNCOBJ_DESTROY _IOWR('d', 0xC0, struct drm_syncobj_destroy)
+#define DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD _IOWR('d', 0xC1, struct drm_syncobj_handle)
+#define DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE _IOWR('d', 0xC2, struct drm_syncobj_handle)
 #define DRM_IOCTL_SYNCOBJ_WAIT _IOWR('d', 0xC3, struct drm_syncobj_wait)
 #define DRM_IOCTL_SYNCOBJ_SIGNAL _IOWR('d', 0xC5, struct drm_syncobj_array)
 #define DRM_IOCTL_SYNCOBJ_QUERY _IOWR('d', 0xCB, struct drm_syncobj_timeline_array)
@@ -291,6 +301,96 @@ int main(void) {
 
     if (ioctl(fd, DRM_IOCTL_SYNCOBJ_WAIT, &sync_wait) != 0)
         return fail("SYNCOBJ_WAIT", errno);
+
+    struct drm_syncobj_handle sync_fd = {};
+
+    sync_fd.handle = sync_handle;
+    sync_fd.fd     = -1;
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD, &sync_fd) != 0 || sync_fd.fd < 0)
+        return fail("SYNCOBJ_HANDLE_TO_FD", errno);
+
+    const int sync_second_fd = open("/dev/dri/renderD128", O_RDWR);
+    if (sync_second_fd < 0)
+        return fail("open second render fd for syncobj", errno);
+
+    struct drm_syncobj_handle sync_import = {};
+
+    sync_import.fd = sync_fd.fd;
+
+    if (ioctl(sync_second_fd, DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE, &sync_import) != 0 ||
+        sync_import.handle == 0)
+        return fail("SYNCOBJ_FD_TO_HANDLE", errno);
+
+    uint32_t imported_sync  = sync_import.handle;
+    uint64_t imported_point = 0;
+
+    struct drm_syncobj_timeline_array imported_query = {};
+
+    imported_query.handles       = (uint64_t) &imported_sync;
+    imported_query.points        = (uint64_t) &imported_point;
+    imported_query.count_handles = 1;
+
+    if (ioctl(sync_second_fd, DRM_IOCTL_SYNCOBJ_QUERY, &imported_query) != 0 ||
+        imported_point != 6)
+        return fail("imported syncobj query", (long) imported_point);
+
+    uint64_t imported_signal = 9;
+
+    imported_query.points = (uint64_t) &imported_signal;
+
+    if (ioctl(sync_second_fd, DRM_IOCTL_SYNCOBJ_TIMELINE_SIGNAL, &imported_query) != 0)
+        return fail("imported syncobj signal", errno);
+
+    queried_point        = 0;
+    sync_timeline.points = (uint64_t) &queried_point;
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_QUERY, &sync_timeline) != 0 || queried_point != 9)
+        return fail("shared syncobj state", (long) queried_point);
+
+    struct drm_syncobj_handle export_file = {};
+
+    export_file.handle = sync_handle;
+    export_file.flags  = 1; // EXPORT_SYNC_FILE
+    export_file.fd     = -1;
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD, &export_file) != 0 ||
+        export_file.fd < 0)
+        return fail("SYNCOBJ_HANDLE_TO_FD export sync file", errno);
+
+    struct drm_syncobj_create sync_target = {};
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_CREATE, &sync_target) != 0 || sync_target.handle == 0)
+        return fail("create sync file import target", errno);
+
+    struct drm_syncobj_handle import_sync_file = {};
+
+    import_sync_file.handle = sync_target.handle;
+    import_sync_file.flags  = 1; // IMPORT_SYNC_FILE
+    import_sync_file.fd     = export_file.fd;
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE, &import_sync_file) != 0)
+        return fail("SYNCOBJ_FD_TO_HANDLE import sync file", errno);
+
+    uint32_t target_handle = sync_target.handle;
+    uint64_t target_point  = 0;
+
+    sync_timeline.handles = (uint64_t) &target_handle;
+    sync_timeline.points  = (uint64_t) &target_point;
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_QUERY, &sync_timeline) != 0 || target_point != 1)
+        return fail("imported sync file target point", (long) target_point);
+
+    close(export_file.fd);
+    close(sync_fd.fd);
+    close(sync_second_fd);
+
+    struct drm_syncobj_destroy sync_target_destroy = {};
+
+    sync_target_destroy.handle = sync_target.handle;
+
+    if (ioctl(fd, DRM_IOCTL_SYNCOBJ_DESTROY, &sync_target_destroy) != 0)
+        return fail("SYNCOBJ_DESTROY target", errno);
 
     struct drm_syncobj_destroy sync_destroy = {};
 
@@ -490,6 +590,25 @@ int main(void) {
 
             if (ioctl(fd, DRM_IOCTL_SYNCOBJ_DESTROY, &exec_destroy) != 0)
                 return fail("SYNCOBJ_DESTROY after execbuffer", errno);
+
+            exec.flags            = 4 | 2; // RING_IDX | FENCE_FD_OUT
+            exec.num_out_syncobjs = 0;
+            exec.out_syncobjs     = 0;
+            exec.syncobj_stride   = 0;
+            exec.fence_fd         = -1;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &exec) != 0 || exec.fence_fd < 0)
+                return fail("VIRTGPU_EXECBUFFER out fence fd", errno);
+
+            const int out_fence_fd = exec.fence_fd;
+
+            exec.flags    = 4 | 1; // RING_IDX | FENCE_FD_IN
+            exec.fence_fd = out_fence_fd;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &exec) != 0)
+                return fail("VIRTGPU_EXECBUFFER in fence fd", errno);
+
+            close(out_fence_fd);
 
             struct drm_virtgpu_resource_create_blob blob = {};
 

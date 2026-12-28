@@ -94,7 +94,150 @@ namespace linuxdrm {
 
             return at;
         }
+
+        constexpr u32 max_syncobj_states = 256;
+
+        struct syncobj_state_slot {
+            u8  used  = 0;
+            u32 refs  = 0;
+            u64 point = 0;
+        };
+
+        syncobj_state_slot syncobj_states[max_syncobj_states]{};
+        u8                 syncobj_lock = 0;
+
+        void lock_syncobjs() {
+            while (__atomic_exchange_n(&syncobj_lock, 1, __ATOMIC_ACQUIRE) != 0) {
+            }
+        }
+
+        void unlock_syncobjs() {
+            __atomic_store_n(&syncobj_lock, 0, __ATOMIC_RELEASE);
+        }
+
+        u32 alloc_syncobj_state() {
+            lock_syncobjs();
+
+            u32 result = 0;
+
+            for (u32 index = 0; index < max_syncobj_states; ++index) {
+                if (syncobj_states[index].used)
+                    continue;
+
+                syncobj_states[index].used  = 1;
+                syncobj_states[index].refs  = 1;
+                syncobj_states[index].point = 0;
+                result                      = index + 1;
+
+                break;
+            }
+
+            unlock_syncobjs();
+
+            return result;
+        }
+
+        void release_syncobj_state(u32 state) {
+            if (state == 0 || state > max_syncobj_states)
+                return;
+
+            lock_syncobjs();
+
+            syncobj_state_slot& slot = syncobj_states[state - 1];
+
+            if (slot.used && slot.refs != 0 && --slot.refs == 0)
+                slot = {};
+
+            unlock_syncobjs();
+        }
+
+        bool retain_syncobj_state(u32 state) {
+            if (state == 0 || state > max_syncobj_states)
+                return false;
+
+            lock_syncobjs();
+
+            syncobj_state_slot& slot = syncobj_states[state - 1];
+
+            bool ok = slot.used != 0;
+
+            if (ok)
+                ++slot.refs;
+
+            unlock_syncobjs();
+
+            return ok;
+        }
+
+        u64 get_syncobj_point(u32 state) {
+            if (state == 0 || state > max_syncobj_states)
+                return 0;
+
+            lock_syncobjs();
+
+            const syncobj_state_slot& slot = syncobj_states[state - 1];
+
+            const u64 point = slot.used ? slot.point : 0;
+
+            unlock_syncobjs();
+
+            return point;
+        }
+
+        void set_syncobj_point(u32 state, u64 point) {
+            if (state == 0 || state > max_syncobj_states)
+                return;
+
+            lock_syncobjs();
+
+            syncobj_state_slot& slot = syncobj_states[state - 1];
+
+            if (slot.used)
+                slot.point = point;
+
+            unlock_syncobjs();
+        }
+
+        void max_syncobj_point(u32 state, u64 point) {
+            if (state == 0 || state > max_syncobj_states)
+                return;
+
+            lock_syncobjs();
+
+            syncobj_state_slot& slot = syncobj_states[state - 1];
+
+            if (slot.used && point > slot.point)
+                slot.point = point;
+
+            unlock_syncobjs();
+        }
+
+        void signal_syncobj_state(u32 state) {
+            if (state == 0 || state > max_syncobj_states)
+                return;
+
+            lock_syncobjs();
+
+            syncobj_state_slot& slot = syncobj_states[state - 1];
+
+            if (slot.used && slot.point == 0)
+                slot.point = 1;
+
+            unlock_syncobjs();
+        }
     } // namespace
+
+    bool syncobj_retain_state(u32 state) {
+        return retain_syncobj_state(state);
+    }
+
+    void syncobj_release_state(u32 state) {
+        release_syncobj_state(state);
+    }
+
+    u64 syncobj_state_point(u32 state) {
+        return get_syncobj_point(state);
+    }
 
     bool drm_core::ioctl_layout(u64 request, drm_layout& layout) const {
         switch (request) {
@@ -212,25 +355,77 @@ namespace linuxdrm {
         return static_cast<u32>(token);
     }
 
+    drm_core::~drm_core() {
+        for (u32& state : _syncobj_handles) {
+            if (state == 0)
+                continue;
+
+            const u32 released = state;
+
+            state = 0;
+
+            release_syncobj_state(released);
+        }
+    }
+
     u32 drm_core::syncobj_slot(u32 handle) const {
-        if (handle == 0 || handle > max_syncobjs || !_syncobj_used[handle - 1])
+        if (handle == 0 || handle > max_syncobjs || _syncobj_handles[handle - 1] == 0)
             return 0;
 
         return handle;
     }
 
+    u32 drm_core::syncobj_state(u32 handle) const {
+        if (syncobj_slot(handle) == 0)
+            return 0;
+
+        return _syncobj_handles[handle - 1];
+    }
+
     u32 drm_core::alloc_syncobj() {
         for (u32 index = 0; index < max_syncobjs; ++index) {
-            if (_syncobj_used[index])
+            if (_syncobj_handles[index] != 0)
                 continue;
 
-            _syncobj_used[index]   = true;
-            _syncobj_points[index] = 0;
+            const u32 state = alloc_syncobj_state();
+            if (state == 0)
+                return 0;
+
+            _syncobj_handles[index] = state;
 
             return index + 1;
         }
 
         return 0;
+    }
+
+    u32 drm_core::bind_syncobj_state(u32 state) {
+        if (!retain_syncobj_state(state))
+            return 0;
+
+        for (u32 index = 0; index < max_syncobjs; ++index) {
+            if (_syncobj_handles[index] != 0)
+                continue;
+
+            _syncobj_handles[index] = state;
+
+            return index + 1;
+        }
+
+        release_syncobj_state(state);
+
+        return 0;
+    }
+
+    void drm_core::destroy_syncobj(u32 handle) {
+        if (syncobj_slot(handle) == 0)
+            return;
+
+        const u32 state = _syncobj_handles[handle - 1];
+
+        _syncobj_handles[handle - 1] = 0;
+
+        release_syncobj_state(state);
     }
 
     i64 drm_core::ioctl(u64 request, void* argp, usize size,
@@ -711,9 +906,11 @@ namespace linuxdrm {
                                  drm::execbuf_fence_fd_out)) != 0)
                 return error_inval;
 
-            if ((args->flags & (drm::execbuf_fence_fd_in | drm::execbuf_fence_fd_out)) !=
-                0)
-                return error_inval;
+            if ((args->flags & drm::execbuf_fence_fd_in) != 0) {
+                const i64 validated = _backend.validate_fence_fd(args->fence_fd);
+                if (validated < 0)
+                    return validated;
+            }
 
             if ((args->flags & drm::execbuf_ring_idx) != 0) {
                 if (_num_rings == 0 || args->ring_idx >= _num_rings)
@@ -807,17 +1004,24 @@ namespace linuxdrm {
             if (result != 0)
                 return result;
 
-            for (u32 index = 0; index < out_count; ++index) {
-                const u32 slot = syncobj_slot(out_handles[index]);
+            if ((args->flags & drm::execbuf_fence_fd_out) != 0) {
+                const i64 fence_fd = _backend.create_fence_fd();
+                if (fence_fd < 0)
+                    return fence_fd;
 
-                if (slot != 0 && out_points[index] > _syncobj_points[slot - 1])
-                    _syncobj_points[slot - 1] = out_points[index];
+                args->fence_fd = static_cast<i32>(fence_fd);
+            }
+
+            for (u32 index = 0; index < out_count; ++index) {
+                const u32 state = syncobj_state(out_handles[index]);
+                if (state != 0)
+                    max_syncobj_point(state, out_points[index]);
             }
 
             for (u32 index = 0; index < reset_count; ++index) {
-                const u32 slot = syncobj_slot(reset_handles[index]);
-                if (slot != 0)
-                    _syncobj_points[slot - 1] = 0;
+                const u32 state = syncobj_state(reset_handles[index]);
+                if (state != 0)
+                    set_syncobj_point(state, 0);
             }
 
             return 0;
@@ -883,8 +1087,11 @@ namespace linuxdrm {
             if (handle == 0)
                 return error_nospc;
 
-            if ((args->flags & drm::syncobj_create_signaled) != 0)
-                _syncobj_points[handle - 1] = 1;
+            if ((args->flags & drm::syncobj_create_signaled) != 0) {
+                const u32 state = syncobj_state(handle);
+
+                set_syncobj_point(state, 1);
+            }
 
             args->handle = handle;
 
@@ -900,15 +1107,75 @@ namespace linuxdrm {
             if (syncobj_slot(args->handle) == 0)
                 return error_noent;
 
-            _syncobj_used[args->handle - 1]   = false;
-            _syncobj_points[args->handle - 1] = 0;
+            destroy_syncobj(args->handle);
 
             return 0;
         }
 
-        case drm::ioctl_syncobj_handle_to_fd:
-        case drm::ioctl_syncobj_fd_to_handle:
-            return error_nosys;
+        case drm::ioctl_syncobj_handle_to_fd: {
+            if (size != sizeof(drm::syncobj_handle))
+                return error_inval;
+
+            auto* args = static_cast<drm::syncobj_handle*>(argp);
+
+            if ((args->flags & ~(drm::syncobj_handle_to_fd_export_sync_file |
+                                 drm::syncobj_handle_to_fd_timeline)) != 0)
+                return error_inval;
+
+            const u32 state = syncobj_state(args->handle);
+            if (state == 0)
+                return error_noent;
+
+            const i64 fd = _backend.export_syncobj_fd(state, args->flags);
+            if (fd < 0)
+                return fd;
+
+            args->fd = static_cast<i32>(fd);
+
+            return 0;
+        }
+
+        case drm::ioctl_syncobj_fd_to_handle: {
+            if (size != sizeof(drm::syncobj_handle))
+                return error_inval;
+
+            auto* args = static_cast<drm::syncobj_handle*>(argp);
+
+            if ((args->flags & ~(drm::syncobj_fd_to_handle_import_sync_file |
+                                 drm::syncobj_fd_to_handle_timeline)) != 0)
+                return error_inval;
+
+            if ((args->flags & drm::syncobj_fd_to_handle_import_sync_file) != 0) {
+                const u32 state = syncobj_state(args->handle);
+                if (state == 0)
+                    return error_noent;
+
+                const i64 result = _backend.import_sync_file(args->fd);
+                if (result < 0)
+                    return result;
+
+                signal_syncobj_state(state);
+
+                return 0;
+            }
+
+            u32       state  = 0;
+            const i64 result = _backend.resolve_syncobj_fd(args->fd, state);
+            if (result < 0)
+                return result;
+
+            if (state == 0)
+                return error_inval;
+
+            const u32 handle = bind_syncobj_state(state);
+            if (handle == 0)
+                return error_nospc;
+
+            args->handle = handle;
+
+            return 0;
+        }
+
         case drm::ioctl_syncobj_wait: {
             if (size != sizeof(drm::syncobj_wait))
                 return error_inval;
@@ -935,11 +1202,11 @@ namespace linuxdrm {
                                   &handle, sizeof handle))
                     return error_fault;
 
-                const u32 slot = syncobj_slot(handle);
-                if (slot == 0)
+                const u32 state = syncobj_state(handle);
+                if (state == 0)
                     return error_noent;
 
-                const bool ready = _syncobj_points[slot - 1] != 0;
+                const bool ready = get_syncobj_point(state) != 0;
                 if (ready) {
                     if (!any_ok)
                         first = index;
@@ -989,11 +1256,11 @@ namespace linuxdrm {
                                   &point, sizeof point))
                     return error_fault;
 
-                const u32 slot = syncobj_slot(handle);
-                if (slot == 0)
+                const u32 state = syncobj_state(handle);
+                if (state == 0)
                     return error_noent;
 
-                const bool ready = _syncobj_points[slot - 1] >= point;
+                const bool ready = get_syncobj_point(state) >= point;
                 if (ready) {
                     if (!any_ok)
                         first = index;
@@ -1037,12 +1304,12 @@ namespace linuxdrm {
             }
 
             for (u32 index = 0; index < args->count_handles; ++index) {
-                const u32 slot = handles[index] - 1;
+                const u32 state = syncobj_state(handles[index]);
 
                 if (reset)
-                    _syncobj_points[slot] = 0;
-                else if (_syncobj_points[slot] == 0)
-                    _syncobj_points[slot] = 1;
+                    set_syncobj_point(state, 0);
+                else
+                    signal_syncobj_state(state);
             }
 
             return 0;
@@ -1068,12 +1335,11 @@ namespace linuxdrm {
                                   &point, sizeof point))
                     return error_fault;
 
-                const u32 slot = syncobj_slot(handle);
-                if (slot == 0)
+                const u32 state = syncobj_state(handle);
+                if (state == 0)
                     return error_noent;
 
-                if (point > _syncobj_points[slot - 1])
-                    _syncobj_points[slot - 1] = point;
+                max_syncobj_point(state, point);
             }
 
             return 0;
@@ -1099,11 +1365,11 @@ namespace linuxdrm {
                                   &handle, sizeof handle))
                     return error_fault;
 
-                const u32 slot = syncobj_slot(handle);
-                if (slot == 0)
+                const u32 state = syncobj_state(handle);
+                if (state == 0)
                     return error_noent;
 
-                const u64 point = _syncobj_points[slot - 1];
+                const u64 point = get_syncobj_point(state);
 
                 if (!user.copy_out(args->points + static_cast<u64>(index) * sizeof(point),
                                    &point, sizeof point))
@@ -1119,8 +1385,8 @@ namespace linuxdrm {
 
             auto* args = static_cast<drm::syncobj_transfer*>(argp);
 
-            const u32 src = syncobj_slot(args->src_handle);
-            const u32 dst = syncobj_slot(args->dst_handle);
+            const u32 src = syncobj_state(args->src_handle);
+            const u32 dst = syncobj_state(args->dst_handle);
 
             if (src == 0 || dst == 0)
                 return error_noent;
@@ -1128,14 +1394,13 @@ namespace linuxdrm {
             if (args->flags != 0)
                 return error_inval;
 
-            const u64 source = _syncobj_points[src - 1];
+            const u64 source = get_syncobj_point(src);
 
             if ((args->src_point == 0 && source != 0) ||
                 (args->src_point != 0 && source >= args->src_point)) {
                 const u64 target = args->dst_point == 0 ? 1 : args->dst_point;
 
-                if (target > _syncobj_points[dst - 1])
-                    _syncobj_points[dst - 1] = target;
+                max_syncobj_point(dst, target);
             }
 
             return 0;

@@ -139,11 +139,49 @@ namespace linuxdrm {
 
             return -38;
         }
+
+        virtual i64 export_syncobj_fd(u32 state, u32 flags) {
+            (void) state;
+            (void) flags;
+
+            return -38;
+        }
+
+        virtual i64 resolve_syncobj_fd(i32 fd, u32& state) {
+            (void) fd;
+            (void) state;
+
+            return -38;
+        }
+
+        virtual i64 import_sync_file(i32 fd) {
+            (void) fd;
+
+            return -38;
+        }
+
+        virtual i64 create_fence_fd() {
+            return -38;
+        }
+
+        virtual i64 validate_fence_fd(i32 fd) {
+            (void) fd;
+
+            return -38;
+        }
     };
+
+    /// Shared syncobj state pool.  A state is referenced by syncobj handles
+    /// and exported syncobj/sync-file descriptors across DRM files.
+    bool syncobj_retain_state(u32 state);
+    void syncobj_release_state(u32 state);
+    u64  syncobj_state_point(u32 state);
 
     class drm_core final {
         public:
         explicit drm_core(drm_backend& backend) : _backend(backend) {}
+
+        ~drm_core();
 
         bool ioctl_layout(u64 request, drm_layout& layout) const;
         i64  ioctl(u64 request, void* argp, usize size, const drm_user_memory& user);
@@ -157,8 +195,11 @@ namespace linuxdrm {
         }
 
         private:
-        u32 syncobj_slot(u32 handle) const;
-        u32 alloc_syncobj();
+        u32  syncobj_slot(u32 handle) const;
+        u32  syncobj_state(u32 handle) const;
+        u32  alloc_syncobj();
+        u32  bind_syncobj_state(u32 state);
+        void destroy_syncobj(u32 handle);
 
         drm_backend&    _backend;
         handle_map<256> handles_;
@@ -167,7 +208,6 @@ namespace linuxdrm {
 
         static constexpr u32 max_syncobjs = 256;
 
-        bool _syncobj_used[max_syncobjs]{};
-        u64  _syncobj_points[max_syncobjs]{};
+        u32 _syncobj_handles[max_syncobjs]{};
     };
 } // namespace linuxdrm
