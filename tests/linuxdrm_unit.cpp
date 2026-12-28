@@ -26,15 +26,28 @@ using linuxdrm::drm::ioctl_mode_create_dumb;
 using linuxdrm::drm::ioctl_mode_destroy_dumb;
 using linuxdrm::drm::ioctl_mode_map_dumb;
 using linuxdrm::drm::ioctl_version;
+using linuxdrm::drm::ioctl_virtgpu_context_init;
+using linuxdrm::drm::ioctl_virtgpu_execbuffer;
 using linuxdrm::drm::ioctl_virtgpu_get_caps;
 using linuxdrm::drm::ioctl_virtgpu_getparam;
+using linuxdrm::drm::ioctl_virtgpu_map;
+using linuxdrm::drm::ioctl_virtgpu_resource_create_blob;
+using linuxdrm::drm::ioctl_virtgpu_resource_info;
+using linuxdrm::drm::ioctl_virtgpu_wait;
 using linuxdrm::drm::mode_create_dumb;
 using linuxdrm::drm::mode_destroy_dumb;
 using linuxdrm::drm::mode_map_dumb;
 using linuxdrm::drm::unique;
 using linuxdrm::drm::version;
+using linuxdrm::drm::virtgpu_3d_wait;
+using linuxdrm::drm::virtgpu_context_init;
+using linuxdrm::drm::virtgpu_context_set_param;
+using linuxdrm::drm::virtgpu_execbuffer;
 using linuxdrm::drm::virtgpu_get_caps;
 using linuxdrm::drm::virtgpu_getparam;
+using linuxdrm::drm::virtgpu_map;
+using linuxdrm::drm::virtgpu_resource_create_blob;
+using linuxdrm::drm::virtgpu_resource_info;
 
 namespace {
     int failures = 0;
@@ -57,11 +70,32 @@ namespace {
 
         bool has_capsets              = false;
         bool blob_alignment_supported = false;
+        bool blob_supported           = false;
+        bool three_d_supported        = false;
+        bool context_init_supported   = false;
+        bool cross_device_supported   = false;
+        bool fail_blob                = false;
+        bool fail_submit              = false;
+
+        linuxdrm::u32 context_capset = 0;
+        char          context_name[64]{};
+        linuxdrm::u32 context_created = 0;
+
+        linuxdrm::u32 last_blob_token    = 0;
+        linuxdrm::u32 last_blob_resource = 0;
+        linuxdrm::u64 last_blob_size     = 0;
+        linuxdrm::u32 last_blob_memory   = 0;
+        linuxdrm::u32 last_blob_flags    = 0;
+        linuxdrm::u64 last_blob_id       = 0;
+        linuxdrm::u32 blob_created       = 0;
+        linuxdrm::u32 submit_calls       = 0;
+        linuxdrm::u32 last_submit_size   = 0;
+        linuxdrm::u8  last_submit_bytes[64]{};
 
         bool query_param(linuxdrm::u32 param, linuxdrm::u64& value) const override {
             switch (param) {
             case 1:
-                value = 0; // 3D features
+                value = three_d_supported ? 1 : 0; // 3D features
 
                 return true;
             case 2:
@@ -69,7 +103,7 @@ namespace {
 
                 return true;
             case 3:
-                value = 0; // resource blob
+                value = blob_supported ? 1 : 0; // resource blob
 
                 return true;
             case 4:
@@ -77,11 +111,11 @@ namespace {
 
                 return true;
             case 5:
-                value = 0; // cross device
+                value = cross_device_supported ? 1 : 0; // cross device
 
                 return true;
             case 6:
-                value = 0; // context init
+                value = context_init_supported ? 1 : 0; // context init
 
                 return true;
             case 7:
@@ -144,17 +178,84 @@ namespace {
             last_token = token;
             ++destroyed;
         }
+
+        bool object_info(linuxdrm::u32              token,
+                         linuxdrm::drm_object_info& out) const override {
+            if (token == 0 || token != last_blob_token)
+                return false;
+
+            out.token       = token;
+            out.pitch       = 0;
+            out.resource_id = last_blob_resource;
+            out.memory      = last_blob_memory;
+            out.size        = last_blob_size;
+
+            return true;
+        }
+
+        bool create_blob(const linuxdrm::drm_blob_desc& desc,
+                         linuxdrm::drm_object_info&     out) override {
+            if (fail_blob)
+                return false;
+
+            last_blob_flags  = desc.flags;
+            last_blob_size   = desc.size;
+            last_blob_memory = desc.memory;
+            last_blob_id     = static_cast<linuxdrm::u64>(desc.blob_id_low) |
+                           (static_cast<linuxdrm::u64>(desc.blob_id_high) << 32);
+            last_blob_token    = next_token++;
+            last_blob_resource = last_blob_token * 10;
+            ++blob_created;
+
+            out.token       = last_blob_token;
+            out.pitch       = 0;
+            out.resource_id = last_blob_resource;
+            out.memory      = desc.memory;
+            out.size        = desc.size;
+
+            return true;
+        }
+
+        bool create_context(const linuxdrm::drm_context_desc& desc) override {
+            ++context_created;
+            context_capset = desc.capset;
+            memcpy(context_name, desc.name, sizeof context_name);
+
+            return true;
+        }
+
+        linuxdrm::i64 submit(const linuxdrm::drm_submit_desc& desc,
+                             const linuxdrm::drm_user_memory& user) override {
+            ++submit_calls;
+            last_submit_size = desc.command_size;
+
+            if (fail_submit)
+                return -5;
+
+            if (desc.command_size != 0) {
+                if (desc.command_size > sizeof last_submit_bytes)
+                    return -22;
+
+                if (!user.copy_in(desc.command_address, last_submit_bytes,
+                                  desc.command_size))
+                    return -14;
+            }
+
+            return 0;
+        }
     };
 
     class fake_memory final : public drm_user_memory {
         public:
         bool copy_in(linuxdrm::u64 address, void* destination,
                      linuxdrm::usize bytes) const override {
-            (void) address;
-            (void) destination;
-            (void) bytes;
+            if (address < 0x1000 || destination == nullptr)
+                return false;
 
-            return false;
+            memcpy(destination,
+                   reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), bytes);
+
+            return true;
         }
 
         bool copy_out(linuxdrm::u64 address, const void* source,
@@ -207,12 +308,25 @@ int main() {
     check(sizeof(mode_destroy_dumb) == 4, "mode_destroy_dumb layout size");
     check(sizeof(virtgpu_getparam) == 16, "virtgpu_getparam layout size");
     check(sizeof(virtgpu_get_caps) == 24, "virtgpu_get_caps layout size");
+    check(sizeof(virtgpu_map) == 16, "virtgpu_map layout size");
+    check(sizeof(virtgpu_context_set_param) == 16, "context param layout size");
+    check(sizeof(virtgpu_context_init) == 16, "context init layout size");
+    check(sizeof(virtgpu_resource_create_blob) == 56, "create blob layout size");
+    check(sizeof(virtgpu_resource_info) == 16, "resource info layout size");
+    check(sizeof(virtgpu_3d_wait) == 8, "wait layout size");
+    check(sizeof(virtgpu_execbuffer) == 64, "execbuffer layout size");
     check(ioctl_gem_close == 0x40086409u, "DRM_IOCTL_GEM_CLOSE encoding");
     check(ioctl_mode_create_dumb == 0xC02064B2u, "create dumb encoding");
     check(ioctl_mode_map_dumb == 0xC01064B3u, "map dumb encoding");
     check(ioctl_mode_destroy_dumb == 0x400464B4u, "destroy dumb encoding");
     check(ioctl_virtgpu_getparam == 0xC0106443u, "virtgpu getparam encoding");
     check(ioctl_virtgpu_get_caps == 0xC0186449u, "virtgpu get caps encoding");
+    check(ioctl_virtgpu_map == 0xC0106441u, "virtgpu map encoding");
+    check(ioctl_virtgpu_resource_info == 0xC0106445u, "resource info encoding");
+    check(ioctl_virtgpu_wait == 0xC0086448u, "wait encoding");
+    check(ioctl_virtgpu_resource_create_blob == 0xC038644Au, "create blob encoding");
+    check(ioctl_virtgpu_context_init == 0xC010644Bu, "context init encoding");
+    check(ioctl_virtgpu_execbuffer == 0xC0406442u, "execbuffer encoding");
 
     handle_map<4> handles;
     linuxdrm::u64 handle_value = 0;
@@ -273,6 +387,17 @@ int main() {
     check(core.ioctl_layout(ioctl_virtgpu_get_caps, layout) &&
               layout.size == sizeof(virtgpu_get_caps) && layout.input && layout.output,
           "virtgpu get caps layout");
+    check(core.ioctl_layout(ioctl_virtgpu_context_init, layout) &&
+              layout.size == sizeof(virtgpu_context_init) && layout.input &&
+              layout.output,
+          "context init layout");
+    check(core.ioctl_layout(ioctl_virtgpu_resource_create_blob, layout) &&
+              layout.size == sizeof(virtgpu_resource_create_blob) && layout.input &&
+              layout.output,
+          "create blob layout");
+    check(core.ioctl_layout(ioctl_virtgpu_execbuffer, layout) &&
+              layout.size == sizeof(virtgpu_execbuffer) && layout.input && layout.output,
+          "execbuffer layout");
 
     version version_value{};
     field   name{};
@@ -283,9 +408,9 @@ int main() {
 
     check(core.ioctl(ioctl_version, &version_value, sizeof version_value, memory) == 0,
           "VERSION succeeds");
-    check(version_value.version_major == 1 && version_value.version_minor == 0 &&
+    check(version_value.version_major == 0 && version_value.version_minor == 1 &&
               version_value.version_patchlevel == 0,
-          "VERSION reports 1.0.0");
+          "VERSION reports 0.1.0");
     check(strcmp(name.buffer, "fake-gpu") == 0, "VERSION returns backend driver name");
     check(strcmp(date.buffer, "20261228") == 0, "VERSION date");
     check(strcmp(desc.buffer, "Astia linuxdrm front end") == 0, "VERSION desc");
@@ -568,6 +693,261 @@ int main() {
           "GETPARAM supported capsets succeeds");
     check(param_value == (linuxdrm::u64{1} << 4),
           "GETPARAM reports supported capset mask");
+
+    backend.three_d_supported      = true;
+    backend.context_init_supported = true;
+    backend.cross_device_supported = false;
+
+    virtgpu_context_set_param ctx_params[2]{};
+
+    char debug_name[] = "probe";
+
+    ctx_params[0].param = linuxdrm::drm::ctx_param_capset_id;
+    ctx_params[0].value = 4;
+    ctx_params[1].param = linuxdrm::drm::ctx_param_debug_name;
+    ctx_params[1].value = reinterpret_cast<linuxdrm::u64>(debug_name);
+
+    virtgpu_context_init ctx_init{};
+
+    ctx_init.num_params     = 2;
+    ctx_init.ctx_set_params = reinterpret_cast<linuxdrm::u64>(ctx_params);
+
+    ctx_params[0].value = 5;
+
+    check(core.ioctl(ioctl_virtgpu_context_init, &ctx_init, sizeof ctx_init, memory) ==
+              -22,
+          "CONTEXT_INIT rejects unsupported capset");
+
+    ctx_params[0].value = 4;
+    ctx_init.num_params = 5;
+
+    check(core.ioctl(ioctl_virtgpu_context_init, &ctx_init, sizeof ctx_init, memory) ==
+              -22,
+          "CONTEXT_INIT rejects too many params");
+
+    ctx_init.num_params     = 1;
+    ctx_init.ctx_set_params = 0;
+
+    check(core.ioctl(ioctl_virtgpu_context_init, &ctx_init, sizeof ctx_init, memory) ==
+              -14,
+          "CONTEXT_INIT requires a param pointer");
+
+    ctx_init.num_params     = 2;
+    ctx_init.ctx_set_params = reinterpret_cast<linuxdrm::u64>(ctx_params);
+    ctx_params[1].param     = 0;
+
+    check(core.ioctl(ioctl_virtgpu_context_init, &ctx_init, sizeof ctx_init, memory) ==
+              -22,
+          "CONTEXT_INIT rejects unknown context param");
+
+    ctx_params[1].param = linuxdrm::drm::ctx_param_debug_name;
+
+    check(core.ioctl(ioctl_virtgpu_context_init, &ctx_init, sizeof ctx_init, memory) == 0,
+          "CONTEXT_INIT succeeds");
+    check(backend.context_created == 1 && backend.context_capset == 4 &&
+              strcmp(backend.context_name, "probe") == 0,
+          "CONTEXT_INIT forwards capset and debug name");
+
+    check(core.ioctl(ioctl_virtgpu_context_init, &ctx_init, sizeof ctx_init, memory) ==
+              -17,
+          "CONTEXT_INIT rejects a second context");
+
+    virtgpu_resource_create_blob blob{};
+
+    blob.blob_mem = linuxdrm::drm::blob_mem_guest;
+    blob.blob_flags =
+        linuxdrm::drm::blob_flag_use_mappable | linuxdrm::drm::blob_flag_use_shareable;
+    blob.size = 4096;
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) ==
+              -22,
+          "CREATE_BLOB requires resource blob support");
+
+    backend.blob_supported = true;
+    blob.pad               = 1;
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) ==
+              -22,
+          "CREATE_BLOB rejects pad");
+
+    blob.pad      = 0;
+    blob.blob_mem = 0;
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) ==
+              -22,
+          "CREATE_BLOB rejects bad memory type");
+
+    blob.blob_mem = linuxdrm::drm::blob_mem_guest;
+    blob.size     = 0;
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) ==
+              -22,
+          "CREATE_BLOB rejects zero size");
+
+    blob.size       = 4096;
+    blob.blob_flags = 0x80;
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) ==
+              -22,
+          "CREATE_BLOB rejects unknown flags");
+
+    blob.blob_flags = linuxdrm::drm::blob_flag_use_mappable;
+    blob.blob_id    = 1;
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) ==
+              -22,
+          "CREATE_BLOB guest rejects blob id");
+
+    blob.blob_id  = 0;
+    blob.cmd_size = 4;
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) ==
+              -22,
+          "CREATE_BLOB guest rejects init command");
+
+    blob.cmd_size = 0;
+    blob.blob_mem = linuxdrm::drm::blob_mem_host3d;
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) == 0,
+          "CREATE_BLOB host3d succeeds");
+
+    const linuxdrm::u32 host_blob_handle = blob.bo_handle;
+    const linuxdrm::u32 host_blob_res    = blob.res_handle;
+
+    check(host_blob_handle != 0 && host_blob_res != 0 &&
+              backend.last_blob_memory == linuxdrm::drm::blob_mem_host3d,
+          "CREATE_BLOB host3d returns handles");
+
+    blob.blob_mem   = linuxdrm::drm::blob_mem_guest;
+    blob.blob_flags = linuxdrm::drm::blob_flag_use_mappable;
+    blob.blob_id    = 0;
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) == 0,
+          "CREATE_BLOB guest succeeds");
+
+    const linuxdrm::u32 guest_blob_handle = blob.bo_handle;
+    const linuxdrm::u32 guest_blob_res    = blob.res_handle;
+
+    check(guest_blob_handle != 0 && guest_blob_handle != host_blob_handle &&
+              guest_blob_res != 0,
+          "CREATE_BLOB guest returns distinct handle");
+
+    backend.fail_blob = true;
+
+    check(core.ioctl(ioctl_virtgpu_resource_create_blob, &blob, sizeof blob, memory) ==
+              -12,
+          "CREATE_BLOB reports allocation failure");
+
+    backend.fail_blob = false;
+
+    virtgpu_resource_info info{};
+
+    info.bo_handle = guest_blob_handle;
+    info.blob_mem  = 0;
+
+    check(core.ioctl(ioctl_virtgpu_resource_info, &info, sizeof info, memory) == 0,
+          "RESOURCE_INFO succeeds");
+    check(info.res_handle == guest_blob_res && info.size == 4096 &&
+              info.blob_mem == linuxdrm::drm::blob_mem_guest,
+          "RESOURCE_INFO returns blob metadata");
+
+    info.bo_handle = 0xffff;
+
+    check(core.ioctl(ioctl_virtgpu_resource_info, &info, sizeof info, memory) == -2,
+          "RESOURCE_INFO rejects unknown handle");
+
+    virtgpu_map gpu_map{};
+
+    gpu_map.handle = guest_blob_handle;
+
+    check(core.ioctl(ioctl_virtgpu_map, &gpu_map, sizeof gpu_map, memory) == 0,
+          "VIRTGPU_MAP succeeds");
+    check(gpu_map.offset == (static_cast<linuxdrm::u64>(guest_blob_handle) << 32),
+          "VIRTGPU_MAP returns fake offset");
+
+    gpu_map.pad = 1;
+
+    check(core.ioctl(ioctl_virtgpu_map, &gpu_map, sizeof gpu_map, memory) == -2,
+          "VIRTGPU_MAP rejects pad");
+
+    virtgpu_execbuffer exec{};
+    linuxdrm::u8       commands[4] = {1, 2, 3, 4};
+    linuxdrm::u32      bo_list[1]  = {guest_blob_handle};
+
+    exec.command        = reinterpret_cast<linuxdrm::u64>(commands);
+    exec.size           = sizeof commands;
+    exec.bo_handles     = reinterpret_cast<linuxdrm::u64>(bo_list);
+    exec.num_bo_handles = 1;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == 0,
+          "EXECBUFFER succeeds");
+    check(backend.submit_calls == 1 && backend.last_submit_size == 4 &&
+              memcmp(backend.last_submit_bytes, commands, 4) == 0,
+          "EXECBUFFER forwards command stream");
+
+    exec.flags = linuxdrm::drm::execbuf_fence_fd_out;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -22,
+          "EXECBUFFER rejects unsupported fence flags");
+
+    exec.flags           = 0;
+    exec.num_in_syncobjs = 1;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -22,
+          "EXECBUFFER rejects syncobjs");
+
+    exec.num_in_syncobjs = 0;
+    exec.bo_handles      = 0;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -14,
+          "EXECBUFFER reports EFAULT on missing handle list");
+
+    exec.bo_handles     = reinterpret_cast<linuxdrm::u64>(bo_list);
+    exec.num_bo_handles = 0;
+    exec.command        = 0;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -22,
+          "EXECBUFFER rejects missing command");
+
+    exec.command        = reinterpret_cast<linuxdrm::u64>(commands);
+    exec.num_bo_handles = 1;
+    bo_list[0]          = 0xffff;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -2,
+          "EXECBUFFER rejects unknown bo handle");
+
+    backend.fail_submit = true;
+    bo_list[0]          = guest_blob_handle;
+
+    check(core.ioctl(ioctl_virtgpu_execbuffer, &exec, sizeof exec, memory) == -5,
+          "EXECBUFFER propagates submit failure");
+
+    backend.fail_submit = false;
+
+    virtgpu_3d_wait wait{};
+
+    wait.handle = guest_blob_handle;
+
+    check(core.ioctl(ioctl_virtgpu_wait, &wait, sizeof wait, memory) == 0,
+          "WAIT succeeds");
+
+    wait.handle = 0xffff;
+
+    check(core.ioctl(ioctl_virtgpu_wait, &wait, sizeof wait, memory) == -2,
+          "WAIT rejects unknown handle");
+
+    wait.handle = guest_blob_handle;
+    wait.flags  = 2;
+
+    check(core.ioctl(ioctl_virtgpu_wait, &wait, sizeof wait, memory) == -22,
+          "WAIT rejects unknown flags");
+
+    gem_close blob_close{};
+
+    blob_close.handle = guest_blob_handle;
+
+    check(core.ioctl(ioctl_gem_close, &blob_close, sizeof blob_close, memory) == 0,
+          "GEM_CLOSE closes blob handle");
 
     if (failures != 0) {
         printf("linuxdrm unit: %d failure(s)\n", failures);

@@ -41,9 +41,30 @@ namespace linuxdrm {
     };
 
     struct drm_object_info {
-        u32 token = 0;
-        u32 pitch = 0;
-        u64 size  = 0;
+        u32 token       = 0;
+        u32 pitch       = 0;
+        u32 resource_id = 0;
+        u32 memory      = 0;
+        u64 size        = 0;
+    };
+
+    struct drm_blob_desc {
+        u32 memory       = 0;
+        u32 flags        = 0;
+        u64 size         = 0;
+        u32 blob_id_low  = 0;
+        u32 blob_id_high = 0;
+    };
+
+    struct drm_context_desc {
+        u32  capset = 0;
+        char name[64]{};
+    };
+
+    struct drm_submit_desc {
+        u64 command_address = 0;
+        u32 command_size    = 0;
+        u32 ring_idx        = 0;
     };
 
     /// The hardware-facing subset the DRM front end needs.  The module
@@ -76,6 +97,33 @@ namespace linuxdrm {
 
             return nullptr;
         }
+
+        virtual bool object_info(u32 token, drm_object_info& out) const {
+            (void) token;
+            (void) out;
+
+            return false;
+        }
+
+        virtual bool create_blob(const drm_blob_desc& desc, drm_object_info& out) {
+            (void) desc;
+            (void) out;
+
+            return false;
+        }
+
+        virtual bool create_context(const drm_context_desc& desc) {
+            (void) desc;
+
+            return false;
+        }
+
+        virtual i64 submit(const drm_submit_desc& desc, const drm_user_memory& user) {
+            (void) desc;
+            (void) user;
+
+            return -38;
+        }
     };
 
     class drm_core final {
@@ -94,7 +142,8 @@ namespace linuxdrm {
         }
 
         private:
-        drm_backend&   _backend;
-        handle_map<32> handles_;
+        drm_backend&    _backend;
+        handle_map<256> handles_;
+        bool            _context_created = false;
     };
 } // namespace linuxdrm

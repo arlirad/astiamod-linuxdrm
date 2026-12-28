@@ -130,6 +130,64 @@ namespace linuxdrm::drm {
         u32 pad;
     };
 
+    struct virtgpu_map {
+        u64 offset;
+        u32 handle;
+        u32 pad;
+    };
+
+    struct virtgpu_context_set_param {
+        u64 param;
+        u64 value;
+    };
+
+    struct virtgpu_context_init {
+        u32 num_params;
+        u32 pad;
+        u64 ctx_set_params;
+    };
+
+    struct virtgpu_resource_create_blob {
+        u32 blob_mem;
+        u32 blob_flags;
+        u32 bo_handle;
+        u32 res_handle;
+        u64 size;
+        u32 pad;
+        u32 cmd_size;
+        u64 cmd;
+        u64 blob_id;
+        u32 blob_hints;
+        u32 pad2;
+    };
+
+    struct virtgpu_resource_info {
+        u32 bo_handle;
+        u32 res_handle;
+        u32 size;
+        u32 blob_mem;
+    };
+
+    struct virtgpu_3d_wait {
+        u32 handle;
+        u32 flags;
+    };
+
+    struct virtgpu_execbuffer {
+        u32 flags;
+        u32 size;
+        u64 command;
+        u64 bo_handles;
+        u32 num_bo_handles;
+        i32 fence_fd;
+        u32 ring_idx;
+        u32 syncobj_stride;
+        u32 num_in_syncobjs;
+        u32 num_out_syncobjs;
+        u64 in_syncobjs;
+        u64 out_syncobjs;
+    };
+
     static_assert(sizeof(version) == 64);
     static_assert(__builtin_offsetof(version, name_len) == 16);
     static_assert(__builtin_offsetof(version, name) == 24);
@@ -143,6 +201,28 @@ namespace linuxdrm::drm {
     static_assert(sizeof(virtgpu_get_caps) == 24);
     static_assert(__builtin_offsetof(virtgpu_get_caps, addr) == 8);
     static_assert(__builtin_offsetof(virtgpu_get_caps, size) == 16);
+    static_assert(sizeof(virtgpu_map) == 16);
+    static_assert(__builtin_offsetof(virtgpu_map, handle) == 8);
+    static_assert(sizeof(virtgpu_context_set_param) == 16);
+    static_assert(sizeof(virtgpu_context_init) == 16);
+    static_assert(__builtin_offsetof(virtgpu_context_init, ctx_set_params) == 8);
+    static_assert(sizeof(virtgpu_resource_create_blob) == 56);
+    static_assert(__builtin_offsetof(virtgpu_resource_create_blob, bo_handle) == 8);
+    static_assert(__builtin_offsetof(virtgpu_resource_create_blob, size) == 16);
+    static_assert(__builtin_offsetof(virtgpu_resource_create_blob, cmd) == 32);
+    static_assert(__builtin_offsetof(virtgpu_resource_create_blob, blob_id) == 40);
+    static_assert(__builtin_offsetof(virtgpu_resource_create_blob, blob_hints) == 48);
+    static_assert(sizeof(virtgpu_resource_info) == 16);
+    static_assert(sizeof(virtgpu_3d_wait) == 8);
+    static_assert(sizeof(virtgpu_execbuffer) == 64);
+    static_assert(__builtin_offsetof(virtgpu_execbuffer, command) == 8);
+    static_assert(__builtin_offsetof(virtgpu_execbuffer, bo_handles) == 16);
+    static_assert(__builtin_offsetof(virtgpu_execbuffer, num_bo_handles) == 24);
+    static_assert(__builtin_offsetof(virtgpu_execbuffer, fence_fd) == 28);
+    static_assert(__builtin_offsetof(virtgpu_execbuffer, ring_idx) == 32);
+    static_assert(__builtin_offsetof(virtgpu_execbuffer, syncobj_stride) == 36);
+    static_assert(__builtin_offsetof(virtgpu_execbuffer, in_syncobjs) == 48);
+    static_assert(__builtin_offsetof(virtgpu_execbuffer, out_syncobjs) == 56);
     static_assert(sizeof(mode_create_dumb) == 32);
     static_assert(__builtin_offsetof(mode_create_dumb, handle) == 16);
     static_assert(__builtin_offsetof(mode_create_dumb, pitch) == 20);
@@ -151,15 +231,22 @@ namespace linuxdrm::drm {
     static_assert(__builtin_offsetof(mode_map_dumb, offset) == 8);
     static_assert(sizeof(mode_destroy_dumb) == 4);
 
-    constexpr u32 ioctl_version           = iowr<version>(0x00);
-    constexpr u32 ioctl_get_unique        = iowr<unique>(0x01);
-    constexpr u32 ioctl_gem_close         = iow<gem_close>(0x09);
-    constexpr u32 ioctl_get_cap           = iowr<get_cap>(0x0c);
-    constexpr u32 ioctl_mode_create_dumb  = iowr<mode_create_dumb>(0xB2);
-    constexpr u32 ioctl_mode_map_dumb     = iowr<mode_map_dumb>(0xB3);
-    constexpr u32 ioctl_mode_destroy_dumb = iow<mode_destroy_dumb>(0xB4);
-    constexpr u32 ioctl_virtgpu_getparam  = iowr<virtgpu_getparam>(0x43);
-    constexpr u32 ioctl_virtgpu_get_caps  = iowr<virtgpu_get_caps>(0x49);
+    constexpr u32 ioctl_version               = iowr<version>(0x00);
+    constexpr u32 ioctl_get_unique            = iowr<unique>(0x01);
+    constexpr u32 ioctl_gem_close             = iow<gem_close>(0x09);
+    constexpr u32 ioctl_get_cap               = iowr<get_cap>(0x0c);
+    constexpr u32 ioctl_mode_create_dumb      = iowr<mode_create_dumb>(0xB2);
+    constexpr u32 ioctl_mode_map_dumb         = iowr<mode_map_dumb>(0xB3);
+    constexpr u32 ioctl_mode_destroy_dumb     = iow<mode_destroy_dumb>(0xB4);
+    constexpr u32 ioctl_virtgpu_map           = iowr<virtgpu_map>(0x41);
+    constexpr u32 ioctl_virtgpu_getparam      = iowr<virtgpu_getparam>(0x43);
+    constexpr u32 ioctl_virtgpu_resource_info = iowr<virtgpu_resource_info>(0x45);
+    constexpr u32 ioctl_virtgpu_wait          = iowr<virtgpu_3d_wait>(0x48);
+    constexpr u32 ioctl_virtgpu_get_caps      = iowr<virtgpu_get_caps>(0x49);
+    constexpr u32 ioctl_virtgpu_resource_create_blob =
+        iowr<virtgpu_resource_create_blob>(0x4a);
+    constexpr u32 ioctl_virtgpu_context_init = iowr<virtgpu_context_init>(0x4b);
+    constexpr u32 ioctl_virtgpu_execbuffer   = iowr<virtgpu_execbuffer>(0x42);
 
     static_assert(ioctl_version == 0xC0406400u);
     static_assert(ioctl_get_unique == 0xC0106401u);
@@ -168,8 +255,14 @@ namespace linuxdrm::drm {
     static_assert(ioctl_mode_create_dumb == 0xC02064B2u);
     static_assert(ioctl_mode_map_dumb == 0xC01064B3u);
     static_assert(ioctl_mode_destroy_dumb == 0x400464B4u);
+    static_assert(ioctl_virtgpu_map == 0xC0106441u);
     static_assert(ioctl_virtgpu_getparam == 0xC0106443u);
+    static_assert(ioctl_virtgpu_resource_info == 0xC0106445u);
+    static_assert(ioctl_virtgpu_wait == 0xC0086448u);
     static_assert(ioctl_virtgpu_get_caps == 0xC0186449u);
+    static_assert(ioctl_virtgpu_resource_create_blob == 0xC038644Au);
+    static_assert(ioctl_virtgpu_context_init == 0xC010644Bu);
+    static_assert(ioctl_virtgpu_execbuffer == 0xC0406442u);
 
     // DRM_VIRTGPU_* private ioctl numbers from virtgpu_drm.h.
     constexpr u32 virtgpu_nr_map             = 0x40 + 0x01;
@@ -191,6 +284,26 @@ namespace linuxdrm::drm {
     constexpr u64 param_supported_capsets   = 7;
     constexpr u64 param_explicit_debug_name = 8;
     constexpr u64 param_blob_alignment      = 9;
+
+    constexpr u64 ctx_param_capset_id       = 1;
+    constexpr u64 ctx_param_num_rings       = 2;
+    constexpr u64 ctx_param_poll_rings_mask = 3;
+    constexpr u64 ctx_param_debug_name      = 4;
+
+    constexpr u32 blob_mem_guest               = 1;
+    constexpr u32 blob_mem_host3d              = 2;
+    constexpr u32 blob_mem_host3d_guest        = 3;
+    constexpr u32 blob_mem_guest_vram          = 4;
+    constexpr u32 blob_flag_use_mappable       = 1u << 0;
+    constexpr u32 blob_flag_use_shareable      = 1u << 1;
+    constexpr u32 blob_flag_use_cross_device   = 1u << 2;
+    constexpr u32 blob_flag_hint_defer_mapping = 1u << 0;
+
+    constexpr u32 execbuf_fence_fd_in  = 1u << 0;
+    constexpr u32 execbuf_fence_fd_out = 1u << 1;
+    constexpr u32 execbuf_ring_idx     = 1u << 2;
+
+    constexpr u32 wait_nowait = 1;
 
     // DRM_CAP_* values from drm.h.
     constexpr u64 cap_dumb_buffer            = 0x01;

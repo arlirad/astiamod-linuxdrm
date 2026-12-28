@@ -68,14 +68,63 @@ struct drm_virtgpu_get_caps {
     uint32_t pad;
 };
 
+struct drm_virtgpu_map {
+    uint64_t offset;
+    uint32_t handle;
+    uint32_t pad;
+};
+
+struct drm_virtgpu_context_set_param {
+    uint64_t param;
+    uint64_t value;
+};
+
+struct drm_virtgpu_context_init {
+    uint32_t num_params;
+    uint32_t pad;
+    uint64_t ctx_set_params;
+};
+
+struct drm_virtgpu_resource_create_blob {
+    uint32_t blob_mem;
+    uint32_t blob_flags;
+    uint32_t bo_handle;
+    uint32_t res_handle;
+    uint64_t size;
+    uint32_t pad;
+    uint32_t cmd_size;
+    uint64_t cmd;
+    uint64_t blob_id;
+    uint32_t blob_hints;
+    uint32_t pad2;
+};
+
+struct drm_virtgpu_resource_info {
+    uint32_t bo_handle;
+    uint32_t res_handle;
+    uint32_t size;
+    uint32_t blob_mem;
+};
+
+struct drm_virtgpu_3d_wait {
+    uint32_t handle;
+    uint32_t flags;
+};
+
 #define DRM_IOCTL_VERSION _IOWR('d', 0x00, struct drm_version)
 #define DRM_IOCTL_GEM_CLOSE _IOW('d', 0x09, struct drm_gem_close)
 #define DRM_IOCTL_GET_CAP _IOWR('d', 0x0c, struct drm_get_cap)
 #define DRM_IOCTL_MODE_CREATE_DUMB _IOWR('d', 0xB2, struct drm_mode_create_dumb)
 #define DRM_IOCTL_MODE_MAP_DUMB _IOWR('d', 0xB3, struct drm_mode_map_dumb)
 #define DRM_IOCTL_MODE_DESTROY_DUMB _IOW('d', 0xB4, struct drm_mode_destroy_dumb)
+#define DRM_IOCTL_VIRTGPU_MAP _IOWR('d', 0x41, struct drm_virtgpu_map)
 #define DRM_IOCTL_VIRTGPU_GETPARAM _IOWR('d', 0x43, struct drm_virtgpu_getparam)
+#define DRM_IOCTL_VIRTGPU_RESOURCE_INFO _IOWR('d', 0x45, struct drm_virtgpu_resource_info)
+#define DRM_IOCTL_VIRTGPU_WAIT _IOWR('d', 0x48, struct drm_virtgpu_3d_wait)
 #define DRM_IOCTL_VIRTGPU_GET_CAPS _IOWR('d', 0x49, struct drm_virtgpu_get_caps)
+#define DRM_IOCTL_VIRTGPU_RESOURCE_CREATE_BLOB \
+    _IOWR('d', 0x4a, struct drm_virtgpu_resource_create_blob)
+#define DRM_IOCTL_VIRTGPU_CONTEXT_INIT _IOWR('d', 0x4b, struct drm_virtgpu_context_init)
 
 static int fail(const char* message, long value) {
     printf("QEMU_PROBE_FAIL: %s (%ld)\n", message, value);
@@ -108,7 +157,7 @@ int main(void) {
            version.version_major, version.version_minor, version.version_patchlevel, name,
            date, desc);
 
-    if (version.version_major != 1 || version.version_minor != 0 ||
+    if (version.version_major != 0 || version.version_minor != 1 ||
         version.version_patchlevel != 0)
         return fail("unexpected DRM version", version.version_major);
 
@@ -170,13 +219,29 @@ int main(void) {
         param.param = 3; // VIRTGPU_PARAM_RESOURCE_BLOB
         value       = 0xffffffffu;
 
-        if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != 0 || value != 0)
-            return fail("VIRTGPU_GETPARAM resource blob", (long) value);
+        if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != 0)
+            return fail("VIRTGPU_GETPARAM resource blob", errno);
 
-        param.param = 9; // VIRTGPU_PARAM_BLOB_ALIGNMENT
+        const uint32_t blob_supported = value;
 
-        if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != -1 || errno != ENOENT)
+        param.param = 6; // VIRTGPU_PARAM_CONTEXT_INIT
+        value       = 0xffffffffu;
+
+        if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != 0)
+            return fail("VIRTGPU_GETPARAM context init", errno);
+
+        const uint32_t context_supported = value;
+
+        param.param = 9; // BLOB_ALIGNMENT or downstream GUEST_VRAM marker
+        value       = 0;
+
+        if (blob_supported) {
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != 0 || value != 1)
+                return fail("VIRTGPU_GETPARAM guest vram marker", (long) value);
+        }
+        else if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != -1 || errno != ENOENT) {
             return fail("VIRTGPU_GETPARAM blob alignment", errno);
+        }
 
         param.param = 0x99;
 
@@ -185,6 +250,7 @@ int main(void) {
 
         struct drm_virtgpu_get_caps caps            = {};
         uint8_t                     caps_buffer[64] = {};
+        uint32_t                    first_capset    = 0;
 
         caps.cap_set_ver = 0;
         caps.addr        = (uint64_t) caps_buffer;
@@ -208,6 +274,7 @@ int main(void) {
             }
 
             caps.cap_set_id = first_id;
+            first_capset    = first_id;
 
             if (ioctl(fd, DRM_IOCTL_VIRTGPU_GET_CAPS, &caps) != 0)
                 return fail("VIRTGPU_GET_CAPS capset fetch", errno);
@@ -222,6 +289,136 @@ int main(void) {
 
             if (ioctl(fd, DRM_IOCTL_VIRTGPU_GET_CAPS, &caps) != -1 || errno != EINVAL)
                 return fail("VIRTGPU_GET_CAPS unknown capset", errno);
+        }
+
+        if (blob_supported == 0) {
+            struct drm_virtgpu_resource_create_blob blob = {};
+
+            blob.blob_mem   = 1;
+            blob.blob_flags = 1;
+            blob.size       = 4096;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_RESOURCE_CREATE_BLOB, &blob) != -1 ||
+                errno != EINVAL)
+                return fail("CREATE_BLOB without blob support", errno);
+
+            struct drm_virtgpu_context_init ctx = {};
+
+            if (context_supported == 0) {
+                if (ioctl(fd, DRM_IOCTL_VIRTGPU_CONTEXT_INIT, &ctx) != -1 ||
+                    errno != EINVAL)
+                    return fail("CONTEXT_INIT without context support", errno);
+            }
+            else if (ioctl(fd, DRM_IOCTL_VIRTGPU_CONTEXT_INIT, &ctx) != 0) {
+                return fail("CONTEXT_INIT default context", errno);
+            }
+        }
+        else {
+            if (first_capset == 0 || context_supported == 0)
+                return fail("blob support without capset/context support",
+                            (long) first_capset);
+
+            struct drm_virtgpu_context_set_param ctx_params[3] = {};
+
+            ctx_params[0].param = 1; // VIRTGPU_CONTEXT_PARAM_CAPSET_ID
+            ctx_params[0].value = first_capset;
+            ctx_params[1].param = 2; // VIRTGPU_CONTEXT_PARAM_NUM_RINGS
+            ctx_params[1].value = 64;
+            ctx_params[2].param = 3; // VIRTGPU_CONTEXT_PARAM_POLL_RINGS_MASK
+            ctx_params[2].value = 0;
+
+            struct drm_virtgpu_context_init ctx = {};
+
+            ctx.num_params     = 3;
+            ctx.ctx_set_params = (uint64_t) ctx_params;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_CONTEXT_INIT, &ctx) != 0)
+                return fail("VIRTGPU_CONTEXT_INIT", errno);
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_CONTEXT_INIT, &ctx) != -1 || errno != EEXIST)
+                return fail("VIRTGPU_CONTEXT_INIT duplicate", errno);
+
+            struct drm_virtgpu_resource_create_blob blob = {};
+
+            blob.blob_mem   = 4; // VIRTGPU_BLOB_MEM_GUEST_VRAM (guest-backed)
+            blob.blob_flags = 3; // MAPPABLE | SHAREABLE
+            blob.size       = 4096;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_RESOURCE_CREATE_BLOB, &blob) != 0)
+                return fail("VIRTGPU_RESOURCE_CREATE_BLOB", errno);
+
+            if (blob.bo_handle == 0 || blob.res_handle == 0)
+                return fail("CREATE_BLOB returned empty handles", (long) blob.bo_handle);
+
+            struct drm_virtgpu_resource_info info = {};
+
+            info.bo_handle = blob.bo_handle;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_RESOURCE_INFO, &info) != 0 ||
+                info.res_handle != blob.res_handle || info.size != 4096 ||
+                info.blob_mem != 4)
+                return fail("VIRTGPU_RESOURCE_INFO", (long) info.size);
+
+            struct drm_virtgpu_map gpu_map = {};
+
+            gpu_map.handle = blob.bo_handle;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_MAP, &gpu_map) != 0 || gpu_map.offset == 0)
+                return fail("VIRTGPU_MAP", errno);
+
+            unsigned char* blob_mapped = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+                                              MAP_SHARED, fd, (long) gpu_map.offset);
+            if (blob_mapped == MAP_FAILED)
+                return fail("mmap blob", errno);
+
+            blob_mapped[0]    = 0x3c;
+            blob_mapped[4095] = 0xc3;
+
+            if (munmap(blob_mapped, 4096) != 0)
+                return fail("munmap blob", errno);
+
+            blob_mapped = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd,
+                               (long) gpu_map.offset);
+            if (blob_mapped == MAP_FAILED)
+                return fail("mmap blob remap", errno);
+
+            if (blob_mapped[0] != 0x3c || blob_mapped[4095] != 0xc3)
+                return fail("blob contents did not persist", blob_mapped[0]);
+
+            if (munmap(blob_mapped, 4096) != 0)
+                return fail("munmap blob remap", errno);
+
+            struct drm_virtgpu_3d_wait wait = {};
+
+            wait.handle = blob.bo_handle;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_WAIT, &wait) != 0)
+                return fail("VIRTGPU_WAIT", errno);
+
+            const int second_fd = open("/dev/dri/renderD128", O_RDWR);
+            if (second_fd < 0)
+                return fail("open second render fd for blob", errno);
+
+            struct drm_virtgpu_map second_map = {};
+
+            second_map.handle = blob.bo_handle;
+
+            if (ioctl(second_fd, DRM_IOCTL_VIRTGPU_MAP, &second_map) != -1 ||
+                errno != ENOENT)
+                return fail("blob handle leaked across open files", errno);
+
+            close(second_fd);
+
+            struct drm_gem_close blob_close = {};
+
+            blob_close.handle = blob.bo_handle;
+
+            if (ioctl(fd, DRM_IOCTL_GEM_CLOSE, &blob_close) != 0)
+                return fail("GEM_CLOSE blob", errno);
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_RESOURCE_INFO, &info) != -1 ||
+                errno != ENOENT)
+                return fail("closed blob still resolves", errno);
         }
     }
 

@@ -18,19 +18,37 @@ namespace linuxdrm {
         void destroy_object(u32 token) override;
         u32  capset_count() const override;
         const void* capset_data(u32 id, u32 version, usize& size) override;
+        bool        object_info(u32 token, drm_object_info& out) const override;
+        bool        create_blob(const drm_blob_desc& desc, drm_object_info& out) override;
+        bool        create_context(const drm_context_desc& desc) override;
+        i64 submit(const drm_submit_desc& desc, const drm_user_memory& user) override;
 
         astia::mm::phys_region* region_for(u32 token, u64& region_offset);
 
         private:
-        static constexpr u32 max_objects = 32;
+        static constexpr u32 max_objects = 256;
+
+        enum class slot_kind : u8 {
+            none,
+            surface,
+            gpu,
+        };
 
         struct object_slot {
-            bool                used  = false;
-            u32                 token = 0;
+            slot_kind           kind        = slot_kind::none;
+            u32                 token       = 0;
+            u32                 resource_id = 0;
+            u32                 memory      = 0;
+            u64                 size        = 0;
+            u32                 gpu_handle  = 0;
             astia::gfx::surface surface{};
         };
 
+        bool ensure_context();
+
         object_slot _objects[max_objects]{};
+        u32         _context         = 0;
+        u32         _last_fence      = 0;
         u8*         _capset_buffer   = nullptr;
         usize       _capset_capacity = 0;
         u32         _capset_id       = 0;
