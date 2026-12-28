@@ -22,10 +22,11 @@ in the design.
 ## Layout
 
 ```
-linuxdrm/module.yaml    devd manifest (linuxdrm.km, explicitly loaded)
-linuxdrm/drm_uapi.hpp   DRM request encoding and ABI layouts
-linuxdrm/handle_map.hpp per-open handle table
-linuxdrm/module_main.cpp module entry point
+linuxdrm/               module manifest and kernel CMake integration
+src/                    module sources and headers
+  drm_uapi.hpp          DRM request encoding and ABI layouts
+  handle_map.hpp        per-open handle table
+  module_main.cpp       module entry point
 tests/                  host unit tests and module import allowlist
 docs/design.md          architecture, kernel contracts and milestones
 ```

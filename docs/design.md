@@ -44,6 +44,8 @@ manifest lives in `linuxdrm/` and the artifact is `linuxdrm.km`.
 ```
 linuxdrm/
   module.yaml        devd manifest (name linuxdrm, load linuxdrm.km)
+  CMakeLists.txt     kernel module + host unit build integration
+src/
   drm_uapi.hpp       Linux DRM request encoding and struct layouts
   handle_map.hpp     bounded per-open handle table
   module_main.cpp    module entry point
