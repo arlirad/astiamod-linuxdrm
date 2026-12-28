@@ -10,11 +10,14 @@ namespace linuxdrm {
     class gfx_backend final : public drm_backend {
         public:
         gfx_backend() = default;
+        ~gfx_backend() override;
 
         drm_identity identity() const override;
         bool         query_param(u32 param, u64& value) const override;
         bool create_dumb(const drm_object_desc& desc, drm_object_info& out) override;
         void destroy_object(u32 token) override;
+        u32  capset_count() const override;
+        const void* capset_data(u32 id, u32 version, usize& size) override;
 
         astia::mm::phys_region* region_for(u32 token, u64& region_offset);
 
@@ -28,6 +31,11 @@ namespace linuxdrm {
         };
 
         object_slot _objects[max_objects]{};
+        u8*         _capset_buffer   = nullptr;
+        usize       _capset_capacity = 0;
+        u32         _capset_id       = 0;
+        u32         _capset_version  = 0;
+        usize       _capset_size     = 0;
     };
 
     /// The /dev/dri/renderD128 node implementation.

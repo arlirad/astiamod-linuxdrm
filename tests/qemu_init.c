@@ -55,12 +55,27 @@ struct drm_mode_destroy_dumb {
     uint32_t handle;
 };
 
+struct drm_virtgpu_getparam {
+    uint64_t param;
+    uint64_t value;
+};
+
+struct drm_virtgpu_get_caps {
+    uint32_t cap_set_id;
+    uint32_t cap_set_ver;
+    uint64_t addr;
+    uint32_t size;
+    uint32_t pad;
+};
+
 #define DRM_IOCTL_VERSION _IOWR('d', 0x00, struct drm_version)
 #define DRM_IOCTL_GEM_CLOSE _IOW('d', 0x09, struct drm_gem_close)
 #define DRM_IOCTL_GET_CAP _IOWR('d', 0x0c, struct drm_get_cap)
 #define DRM_IOCTL_MODE_CREATE_DUMB _IOWR('d', 0xB2, struct drm_mode_create_dumb)
 #define DRM_IOCTL_MODE_MAP_DUMB _IOWR('d', 0xB3, struct drm_mode_map_dumb)
 #define DRM_IOCTL_MODE_DESTROY_DUMB _IOW('d', 0xB4, struct drm_mode_destroy_dumb)
+#define DRM_IOCTL_VIRTGPU_GETPARAM _IOWR('d', 0x43, struct drm_virtgpu_getparam)
+#define DRM_IOCTL_VIRTGPU_GET_CAPS _IOWR('d', 0x49, struct drm_virtgpu_get_caps)
 
 static int fail(const char* message, long value) {
     printf("QEMU_PROBE_FAIL: %s (%ld)\n", message, value);
@@ -97,7 +112,7 @@ int main(void) {
         version.version_patchlevel != 0)
         return fail("unexpected DRM version", version.version_major);
 
-    if (strcmp(name, "linuxdrm") != 0)
+    if (strcmp(name, "linuxdrm") != 0 && strcmp(name, "virtio_gpu") != 0)
         return fail("unexpected DRM driver name", (long) strlen(name));
 
     if (strcmp(date, "20261228") != 0)
@@ -122,6 +137,93 @@ int main(void) {
 
     if (ioctl(fd, DRM_IOCTL_GET_CAP, &cap) != -1 || errno != EINVAL)
         return fail("unknown DRM capability did not return EINVAL", errno);
+
+    if (strcmp(name, "virtio_gpu") == 0) {
+        struct drm_virtgpu_getparam param = {};
+        uint32_t                    value = 0;
+
+        param.param = 2; // VIRTGPU_PARAM_CAPSET_QUERY_FIX
+        param.value = (uint64_t) &value;
+
+        if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != 0 || value != 1)
+            return fail("VIRTGPU_GETPARAM capset query fix", (long) value);
+
+        param.param = 1; // VIRTGPU_PARAM_3D_FEATURES
+        value       = 0xffffffffu;
+
+        if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != 0)
+            return fail("VIRTGPU_GETPARAM 3D features", errno);
+
+        const uint32_t three_d = value;
+
+        param.param = 7; // VIRTGPU_PARAM_SUPPORTED_CAPSET_IDs
+        value       = 0xffffffffu;
+
+        if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != 0)
+            return fail("VIRTGPU_GETPARAM supported capsets", errno);
+
+        const uint32_t capset_mask = value;
+
+        if ((three_d == 0) != (capset_mask == 0))
+            return fail("capset mask disagrees with 3D availability", (long) capset_mask);
+
+        param.param = 3; // VIRTGPU_PARAM_RESOURCE_BLOB
+        value       = 0xffffffffu;
+
+        if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != 0 || value != 0)
+            return fail("VIRTGPU_GETPARAM resource blob", (long) value);
+
+        param.param = 9; // VIRTGPU_PARAM_BLOB_ALIGNMENT
+
+        if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != -1 || errno != ENOENT)
+            return fail("VIRTGPU_GETPARAM blob alignment", errno);
+
+        param.param = 0x99;
+
+        if (ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) != -1 || errno != EINVAL)
+            return fail("VIRTGPU_GETPARAM unknown param", errno);
+
+        struct drm_virtgpu_get_caps caps            = {};
+        uint8_t                     caps_buffer[64] = {};
+
+        caps.cap_set_ver = 0;
+        caps.addr        = (uint64_t) caps_buffer;
+        caps.size        = sizeof caps_buffer;
+
+        if (capset_mask == 0) {
+            caps.cap_set_id = 4;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_GET_CAPS, &caps) != -1 || errno != ENOSYS)
+                return fail("VIRTGPU_GET_CAPS without capsets", errno);
+        }
+        else {
+            uint32_t first_id = 0;
+
+            for (uint32_t id = 1; id < 32; ++id) {
+                if ((capset_mask & (1u << id)) != 0) {
+                    first_id = id;
+
+                    break;
+                }
+            }
+
+            caps.cap_set_id = first_id;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_GET_CAPS, &caps) != 0)
+                return fail("VIRTGPU_GET_CAPS capset fetch", errno);
+
+            caps.size = 0;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_GET_CAPS, &caps) != -1 || errno != EINVAL)
+                return fail("VIRTGPU_GET_CAPS zero size", errno);
+
+            caps.size       = sizeof caps_buffer;
+            caps.cap_set_id = 0;
+
+            if (ioctl(fd, DRM_IOCTL_VIRTGPU_GET_CAPS, &caps) != -1 || errno != EINVAL)
+                return fail("VIRTGPU_GET_CAPS unknown capset", errno);
+        }
+    }
 
     struct drm_mode_create_dumb create = {};
 

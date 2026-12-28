@@ -64,6 +64,18 @@ namespace linuxdrm {
         virtual void destroy_object(u32 token) {
             (void) token;
         }
+
+        virtual u32 capset_count() const {
+            return 0;
+        }
+
+        virtual const void* capset_data(u32 id, u32 version, usize& size) {
+            (void) id;
+            (void) version;
+            (void) size;
+
+            return nullptr;
+        }
     };
 
     class drm_core final {
