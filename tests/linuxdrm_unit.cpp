@@ -1,9 +1,10 @@
-#include <stdint.h>
-#include <stdio.h>
-
 #include "drm_uapi.hpp"
 #include "handle_map.hpp"
 
+#include <stdint.h>
+#include <stdio.h>
+
+using linuxdrm::handle_map;
 using linuxdrm::drm::ioc_dir;
 using linuxdrm::drm::ioc_nr;
 using linuxdrm::drm::ioc_read;
@@ -12,7 +13,6 @@ using linuxdrm::drm::ioc_type;
 using linuxdrm::drm::ioc_write;
 using linuxdrm::drm::ioctl_version;
 using linuxdrm::drm::version;
-using linuxdrm::handle_map;
 
 namespace {
     int failures = 0;
@@ -35,7 +35,7 @@ int main() {
     check(sizeof(version) == 64, "version layout size");
 
     handle_map<4> handles;
-    uint64_t       value = 0;
+    uint64_t      value = 0;
 
     check(handles.count() == 0, "empty table");
     check(!handles.find(0, value), "zero handle is invalid");
@@ -59,6 +59,7 @@ int main() {
 
     if (failures != 0) {
         printf("linuxdrm unit: %d failure(s)\n", failures);
+
         return 1;
     }
 

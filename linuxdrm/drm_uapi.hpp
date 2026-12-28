@@ -6,9 +6,9 @@
 // module does not include Linux kernel headers.
 
 namespace linuxdrm::drm {
-    using i32 = __INT32_TYPE__;
-    using u32 = __UINT32_TYPE__;
-    using u64 = __UINT64_TYPE__;
+    using i32   = __INT32_TYPE__;
+    using u32   = __UINT32_TYPE__;
+    using u64   = __UINT64_TYPE__;
     using usize = __SIZE_TYPE__;
 
     constexpr u32 ioctl_base = 'd';
@@ -67,16 +67,16 @@ namespace linuxdrm::drm {
     constexpr u32 command_base = 0x40;
 
     struct version {
-        i32    version_major;
-        i32    version_minor;
-        i32    version_patchlevel;
-        u32    reserved;
-        usize  name_len;
-        char*  name;
-        usize  date_len;
-        char*  date;
-        usize  desc_len;
-        char*  desc;
+        i32   version_major;
+        i32   version_minor;
+        i32   version_patchlevel;
+        u32   reserved;
+        usize name_len;
+        char* name;
+        usize date_len;
+        char* date;
+        usize desc_len;
+        char* desc;
     };
 
     static_assert(sizeof(version) == 64);
