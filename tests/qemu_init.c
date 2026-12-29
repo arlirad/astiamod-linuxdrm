@@ -5,6 +5,7 @@
 #include "qemu_venus.h"
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -211,6 +212,37 @@ static int fail(const char* message, long value) {
     printf("QEMU_PROBE_FAIL: %s (%ld)\n", message, value);
 
     return 1;
+}
+
+// Run the dynamic Mesa/Vulkan probe when the test image carries it.
+static int run_vulkan_probe(void) {
+    if (access("/bin/vulkan_probe", X_OK) != 0)
+        return 0;
+
+    char* const argv[] = {"/bin/vulkan_probe", NULL};
+    char* const envp[] = {
+        "PATH=/bin:/sbin",
+        "VK_DRIVER_FILES=/etc/vulkan/icd.d/virtio_icd.x86_64.json",
+        NULL,
+    };
+
+    const int pid = spawnve("/bin/vulkan_probe", argv, envp);
+
+    if (pid < 0)
+        return fail("spawnve /bin/vulkan_probe", errno);
+
+    int status = 0;
+
+    if (waitpid(pid, &status, 0) < 0)
+        return fail("waitpid /bin/vulkan_probe", errno);
+
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        printf("QEMU_PROBE_FAIL: /bin/vulkan_probe status 0x%x\n", status);
+
+        return 1;
+    }
+
+    return 0;
 }
 
 int main(void) {
@@ -856,6 +888,9 @@ int main(void) {
         return fail("DRM_IOCTL_MODE_DESTROY_DUMB", errno);
 
     close(fd);
+
+    if (run_vulkan_probe() != 0)
+        return 1;
 
     printf("LINUXDRM_OK\n");
 
