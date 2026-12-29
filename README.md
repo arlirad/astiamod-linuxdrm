@@ -48,9 +48,14 @@ dynamic Vulkan userspace probe).  The Vulkan probe loads the Khronos loader
 and Mesa's `libvulkan_virtio` Venus ICD, enumerates the Venus physical device,
 creates a queued device, clears an offscreen image, draws a triangle through a
 graphics pipeline and verifies both readbacks through a host-visible buffer.
-Waylandd smokes can present a Vulkan-rendered frame both through `wl_shm` and
+Waylandd smokes present Vulkan-rendered frames both through `wl_shm` and
 through a real `VK_KHR_wayland_surface` dmabuf swapchain imported via
-`zwp_linux_dmabuf_v1`.  See the milestones in the design.
+`zwp_linux_dmabuf_v1`; the xdg-shell demo cycles FIFO/MAILBOX/IMMEDIATE
+present modes, renders a triangle with readback verification, waits on frame
+callbacks and handles an interactive configure resize with swapchain
+recreation.  The packaged `wayland` tool and `wayland-protocols` headers ship
+`wayland-scanner` and pre-generated protocol bindings for client builds.  See
+the milestones in the design.
 
 ## Layout
 
