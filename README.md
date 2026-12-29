@@ -42,12 +42,13 @@ The DRM core is host-tested with a fake backend/user-memory adapter, and the
 QEMU smoke covers the render node end to end for plain `virtio-gpu`,
 `virtio-vga-gl` capsets, and `virtio-vga-gl,blob=on,venus=on,hostmem=64M`
 (capset fetch, context init, guest-VRAM/host3d blobs, mmap, PRIME fd sharing,
-syncobj query, execbuffer syncobjs/fence fds, and a raw Venus wire-protocol
-probe exercising a shared-memory ring against real virglrenderer/Venus:
-`vkCreateInstance`, `vkEnumeratePhysicalDevices`,
-`vkGetPhysicalDeviceProperties`, `vkCreateDevice`, teardown and an error path).
-The full Mesa/libdrm/Vulkan userspace port remains future work; see the
-milestones in the design.
+syncobj query, execbuffer syncobjs/fence fds, a raw Venus wire-protocol probe
+exercising a shared-memory ring against real virglrenderer/Venus, and a
+dynamic Vulkan userspace probe).  The Vulkan probe loads the Khronos loader
+and Mesa's `libvulkan_virtio` Venus ICD, enumerates the Venus physical device,
+creates a queued device, clears an offscreen image and verifies the readback
+through a host-visible buffer.  Triangle rendering and WSI remain future
+work; see the milestones in the design.
 
 ## Layout
 
@@ -116,6 +117,11 @@ ASTIA_KERNEL=... ASTIA_INITRD=... ASTIA_KERNEL_SOURCE_DIR=... \
 ASTIA_SYSROOT=... ASTIA_CRT0=... \
 tests/run.sh
 ```
+
+When the sysroot also carries the `libdrm`, `vulkan-headers`, `vulkan-loader`
+and `mesa` packages (and the QEMU device has `venus=on`), the script builds
+and runs `/bin/vulkan_probe` in the same boot and checks for
+`VULKAN_PROBE_OK`.
 
 CI reuses Astia's formatting and commit-attribution checks and adds host and
 module jobs; see `.github/workflows/`.
