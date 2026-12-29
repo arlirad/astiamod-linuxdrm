@@ -48,9 +48,9 @@ dynamic Vulkan userspace probe).  The Vulkan probe loads the Khronos loader
 and Mesa's `libvulkan_virtio` Venus ICD, enumerates the Venus physical device,
 creates a queued device, clears an offscreen image, draws a triangle through a
 graphics pipeline and verifies both readbacks through a host-visible buffer.
-A Wayland SHM presentation smoke in waylandd can present a Vulkan-rendered
-frame through `wl_shm`; shared-buffer WSI remains future work.  See the
-milestones in the design.
+Waylandd smokes can present a Vulkan-rendered frame both through `wl_shm` and
+through a real `VK_KHR_wayland_surface` dmabuf swapchain imported via
+`zwp_linux_dmabuf_v1`.  See the milestones in the design.
 
 ## Layout
 
