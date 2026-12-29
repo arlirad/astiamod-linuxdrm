@@ -53,7 +53,8 @@ through a real `VK_KHR_wayland_surface` dmabuf swapchain imported via
 `zwp_linux_dmabuf_v1`; the xdg-shell demo cycles FIFO/MAILBOX/IMMEDIATE
 present modes, renders a triangle with readback verification, waits on frame
 callbacks, handles maximize/unmaximize/fullscreen/unfullscreen configure
-states and an interactive configure resize with swapchain recreation.  A
+states and an interactive configure resize with swapchain recreation.  The
+SHM smoke also maps an anchored xdg_popup and a synchronized wl_subsurface.  A
 fullscreen dmabuf takes the direct-scanout path through the
 gfx dmabuf import ioctl instead of the compositor canvas; other frames
 composite with premultiplied alpha blending, buffer scale and transforms.
