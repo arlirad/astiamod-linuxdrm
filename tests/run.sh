@@ -48,9 +48,14 @@ $clang $common -nostdinc -isystem "$resource/include" \
     -isystem "$sysroot/lib/include" -isystem "$sysroot/include" \
     -c "$root/tests/qemu_init.c" -o "$build/init.o"
 # shellcheck disable=SC2086
+$clang $common -nostdinc -isystem "$resource/include" \
+    -isystem "$sysroot/lib/include" -isystem "$sysroot/include" \
+    -c "$root/tests/qemu_venus.c" -o "$build/qemu_venus.o"
+# shellcheck disable=SC2086
 $clang $common -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 -o "$build/init" \
-    "$crt0" "$build/init.o" "$sysroot/lib/libastia_libc.a" "$builtins"
+    "$crt0" "$build/init.o" "$build/qemu_venus.o" \
+    "$sysroot/lib/libastia_libc.a" "$builtins"
 
 (cd "$build/root" && "$cpio" -idmu --quiet --no-absolute-filenames) <"$base"
 cp "$build/output/linuxdrm.km" "$build/root/mod/"
