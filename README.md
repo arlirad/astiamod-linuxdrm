@@ -54,7 +54,8 @@ through a real `VK_KHR_wayland_surface` dmabuf swapchain imported via
 present modes, renders a triangle with readback verification, waits on frame
 callbacks, handles maximize/unmaximize/fullscreen/unfullscreen configure
 states and an interactive configure resize with swapchain recreation.  The
-SHM smoke also maps an anchored xdg_popup and a synchronized wl_subsurface.  A
+SHM smoke also maps and repositions an anchored xdg_popup and a synchronized
+wl_subsurface, and the client negotiates xdg_wm_base v5 capabilities/bounds.  A
 fullscreen dmabuf takes the direct-scanout path through the
 gfx dmabuf import ioctl instead of the compositor canvas; other frames
 composite with premultiplied alpha blending, buffer scale and transforms.
