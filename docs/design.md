@@ -176,7 +176,7 @@ Reuse the same checks as the kernel and waylandd repositories:
 | M1 | astiakrn contracts (gfx ops, ioctl transport, devfs `dri/`, mmap offsets, external module root) | Kernel tests for each contract |
 | M2 | DRM core + render node + probe | Core/version/caps/dumb/mmap/syncobj, PRIME fd sharing and syncobj/fence fds done and covered by the QEMU probe |
 | M3 | virtio-gpu backend + Venus adapter | Control queue, capsets, context init, guest/host3d blobs, host-visible window, execbuffer and syncobj path done; QEMU `virtio-vga-gl,blob=on,venus=on,hostmem=64M` smoke passes including a raw Venus protocol ring probe against real virglrenderer/Venus and a dynamic Vulkan userspace probe (Khronos loader + Mesa virtio Venus ICD, queued device, offscreen clear and triangle rendering with readback). WSI remains |
-| M4 | waylandd buffer/WSI integration | Wayland client presents a Vulkan-rendered frame; SHM fallback verified by waylandd's optional Vulkan QEMU smoke (Mesa Venus render copied into wl_shm), shared-buffer / VK_KHR_wayland_surface WSI remains |
+| M4 | waylandd buffer/WSI integration | Wayland client presents a Vulkan-rendered frame; waylandd's QEMU smokes verify both the SHM fallback and a real `VK_KHR_wayland_surface` dmabuf swapchain imported through `zwp_linux_dmabuf_v1` |
 | M5 | i915 / amdgpu adapters | Mesa ANV/RADV probe on real hardware |
 
 ## Open questions
