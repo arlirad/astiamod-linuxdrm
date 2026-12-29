@@ -2,6 +2,7 @@
 // linuxdrm.km, so open the render node and exercise the first DRM core
 // ioctls with a real userspace client.
 
+#include "qemu_venus.h"
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 
@@ -485,8 +486,12 @@ int main(void) {
                 }
             }
 
-            caps.cap_set_id = first_id;
-            first_capset    = first_id;
+            // Prefer the Venus capset when the device offers it so the
+            // same probe can exercise the real virglrenderer Venus path.
+            const uint32_t selected = (capset_mask & (1u << 4)) ? 4 : first_id;
+
+            caps.cap_set_id = selected;
+            first_capset    = selected;
 
             if (ioctl(fd, DRM_IOCTL_VIRTGPU_GET_CAPS, &caps) != 0)
                 return fail("VIRTGPU_GET_CAPS capset fetch", errno);
@@ -766,6 +771,9 @@ int main(void) {
 
             if (ioctl(fd, DRM_IOCTL_GEM_CLOSE, &shmem_close) != 0)
                 return fail("GEM_CLOSE shmem", errno);
+
+            if (qemu_venus_probe(fd, capset_mask) != 0)
+                return 1;
         }
     }
 

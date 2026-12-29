@@ -23,25 +23,31 @@ uses over `gfx::device`:
   (`MODE_CREATE_DUMB`, `MODE_MAP_DUMB`, `MODE_DESTROY_DUMB`) with per-open
   handle tables and object-addressed mmap.
 - Software sync objects: `SYNCOBJ_CREATE`/`DESTROY`, binary and timeline
-  `WAIT`/`SIGNAL`, `QUERY`, `RESET`, and `TRANSFER`.  Syncobj handle/fd import
-  and export still report `ENOSYS`.
+  `WAIT`/`SIGNAL`, `QUERY`, `RESET`, and `TRANSFER`, plus handle/fd import and
+  export (shared state across files and sync-file fences).
 - virtio-gpu private ioctls: `GETPARAM`, `GET_CAPS`, `CONTEXT_INIT`,
   `RESOURCE_CREATE_BLOB`, `RESOURCE_INFO`, `MAP`, `EXECBUFFER`, and `WAIT`.
   Guest, host3d, host3d-guest and downstream guest-VRAM blobs are supported;
-  mappable blobs are backed by guest frames and mapped through the render
-  node's mmap offset contract.  Execbuffer carries ring indices and input/output
-  sync objects to the synchronous `gfx::device` submit path.
+  mappable host3d blobs use the kernel's host-visible window when available
+  and otherwise fall back to guest-backed frames, all mapped through the
+  render node's mmap offset contract.  Execbuffer carries ring indices, input
+  and output sync objects and fence fds to the synchronous `gfx::device`
+  submit path.
 - The kernel `virtio_gpu` backend (astiakrn `gfx::device`) owns the modern
-  virtio-PCI control queue, capsets, guest blob backing, contexts, resource
-  attach/detach and fenced `SUBMIT_3D`; display remains on the boot framebuffer.
+  virtio-PCI control queue, capsets, guest and host-visible blob backing
+  (including map/unmap), contexts, resource attach/detach and fenced
+  `SUBMIT_3D`; display remains on the boot framebuffer.
 
 The DRM core is host-tested with a fake backend/user-memory adapter, and the
 QEMU smoke covers the render node end to end for plain `virtio-gpu`,
 `virtio-vga-gl` capsets, and `virtio-vga-gl,blob=on,venus=on,hostmem=64M`
-(capset fetch, context init, guest-VRAM/mappable-host3d blobs, mmap, syncobj
-query, and execbuffer submit with an output syncobj).  PRIME fd sharing,
-virtio-gpu host-visible BAR mapping, and the full Mesa Venus userspace port
-remain future work; see the milestones in the design.
+(capset fetch, context init, guest-VRAM/host3d blobs, mmap, PRIME fd sharing,
+syncobj query, execbuffer syncobjs/fence fds, and a raw Venus wire-protocol
+probe exercising a shared-memory ring against real virglrenderer/Venus:
+`vkCreateInstance`, `vkEnumeratePhysicalDevices`,
+`vkGetPhysicalDeviceProperties`, `vkCreateDevice`, teardown and an error path).
+The full Mesa/libdrm/Vulkan userspace port remains future work; see the
+milestones in the design.
 
 ## Layout
 

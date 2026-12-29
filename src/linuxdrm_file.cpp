@@ -665,16 +665,22 @@ namespace linuxdrm {
         case drm::blob_mem_guest_vram:
             object.memory = astia::gfx::gpu_object_memory::guest;
             break;
-        case drm::blob_mem_host3d:
-            // Without a host-visible window, mappable host3d blobs (Mesa's
-            // shmem blobs) are backed by guest frames so the object can be
-            // mapped through the object-addressed mmap path.
-            if ((desc.flags & drm::blob_flag_use_mappable) != 0)
+        case drm::blob_mem_host3d: {
+            // Host3d blobs are host-backed.  Without a host-visible window,
+            // keep the old fallback of backing mappable blobs with guest
+            // frames so they can still be mapped through the object path.
+            u64  host_visible = 0;
+            bool has_window = device->gpu_query_param(astia::gfx::gpu_param::host_visible,
+                                                      host_visible) &&
+                              host_visible != 0;
+
+            if ((desc.flags & drm::blob_flag_use_mappable) != 0 && !has_window)
                 object.memory = astia::gfx::gpu_object_memory::guest;
             else
                 object.memory = astia::gfx::gpu_object_memory::host;
 
             break;
+        }
         case drm::blob_mem_host3d_guest:
             object.memory = astia::gfx::gpu_object_memory::host_guest;
             break;
