@@ -53,7 +53,10 @@ through a real `VK_KHR_wayland_surface` dmabuf swapchain imported via
 `zwp_linux_dmabuf_v1`; the xdg-shell demo cycles FIFO/MAILBOX/IMMEDIATE
 present modes, renders a triangle with readback verification, waits on frame
 callbacks and handles an interactive configure resize with swapchain
-recreation.  The packaged `wayland` tool and `wayland-protocols` headers ship
+recreation.  A fullscreen dmabuf takes the direct-scanout path through the
+gfx dmabuf import ioctl instead of the compositor canvas; other frames
+composite with premultiplied alpha blending, buffer scale and transforms.
+The packaged `wayland` tool and `wayland-protocols` headers ship
 `wayland-scanner` and pre-generated protocol bindings for client builds.  See
 the milestones in the design.
 
