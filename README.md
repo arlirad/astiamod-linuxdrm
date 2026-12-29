@@ -55,7 +55,8 @@ milestones in the design.
 ## Layout
 
 ```
-linuxdrm/               module manifest and kernel CMake integration
+module.yaml             devd module manifest (name linuxdrm, load linuxdrm.km)
+linuxdrm/               kernel CMake integration
 src/                    module sources and headers
   drm_uapi.hpp          DRM request encoding and ABI layouts
   drm_core.hpp/.cpp     DRM request dispatch over a backend/user-memory seam
@@ -75,8 +76,8 @@ cmake -S . -B build -DASTIAMOD_LINUXDRM_DIR=/path/to/astiamod-linuxdrm ...
 cmake --build build --target linuxdrm_module
 ```
 
-The kernel adds this directory, stages `linuxdrm/module.yaml` into the devd
-index, and builds `linuxdrm.km` plus the `linuxdrm_unit` host test.
+The kernel adds this directory, stages `module.yaml` into the devd index, and
+builds `linuxdrm.km` plus the `linuxdrm_unit` host test.
 
 For a quick standalone module build without configuring the kernel:
 

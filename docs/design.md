@@ -38,12 +38,12 @@ astia::gfx::device implementation (boot_linear, virtio-gpu, i915, amdgpu, ...)
 
 ## Repository layout
 
-`devd_manifest.py` discovers `<name>/module.yaml` under a module root, so the
-manifest lives in `linuxdrm/` and the artifact is `linuxdrm.km`.
+`module.yaml` lives at the repository root, matching the external module
+convention, and the artifact is `linuxdrm.km`.
 
 ```
+module.yaml          devd manifest (name linuxdrm, load linuxdrm.km)
 linuxdrm/
-  module.yaml        devd manifest (name linuxdrm, load linuxdrm.km)
   CMakeLists.txt     kernel module + host unit build integration
 src/
   drm_uapi.hpp       Linux DRM request encoding and struct layouts
@@ -99,7 +99,7 @@ separate astiakrn change, ordered by dependency:
    `proc::mmap` to pass the file offset through.
 6. **External module integration.**  The kernel build needs to accept an
    external module root in addition to `kernel/modules`: compile `linuxdrm.km`
-   against the kernel headers, include `linuxdrm/module.yaml` in the `devd`
+   against the kernel headers, include `module.yaml` in the `devd`
    index, and stage it under `mod/linuxdrm.km` in the initrd.  The astia
    superproject can then pin this repository as a submodule (for example
    `modules/linuxdrm`) alongside `userspace/waylandd`.
