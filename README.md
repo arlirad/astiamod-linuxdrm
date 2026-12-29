@@ -46,9 +46,9 @@ syncobj query, execbuffer syncobjs/fence fds, a raw Venus wire-protocol probe
 exercising a shared-memory ring against real virglrenderer/Venus, and a
 dynamic Vulkan userspace probe).  The Vulkan probe loads the Khronos loader
 and Mesa's `libvulkan_virtio` Venus ICD, enumerates the Venus physical device,
-creates a queued device, clears an offscreen image and verifies the readback
-through a host-visible buffer.  Triangle rendering and WSI remain future
-work; see the milestones in the design.
+creates a queued device, clears an offscreen image, draws a triangle through a
+graphics pipeline and verifies both readbacks through a host-visible buffer.
+WSI remains future work; see the milestones in the design.
 
 ## Layout
 
