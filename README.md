@@ -57,9 +57,12 @@ states and an interactive configure resize with swapchain recreation.  The
 SHM smoke also maps and repositions an anchored xdg_popup and a synchronized
 wl_subsurface, the client negotiates xdg_wm_base v5 capabilities/bounds, and
 wp_viewporter crops/scales a mapped surface.  The upstream Vulkan Cube demo
-ships as the `vkcube` package and completes a ten-frame Wayland WSI smoke
-through the same dmabuf path with FIFO pacing.  A
-fullscreen dmabuf takes the direct-scanout path through the
+ships as the `vkcube` package and completes a thirty-frame Wayland WSI smoke
+through the same dmabuf path with FIFO pacing.  The QEMU smokes capture
+screendumps and verify the rendered desktop/window/cube pixels for vkcube and
+the triangle center/corner pixels for direct scanout, using host-visible
+native dmabuf swapchain memory so the CPU compositor and boot scanout can read
+the frames.  A fullscreen dmabuf takes the direct-scanout path through the
 gfx dmabuf import ioctl instead of the compositor canvas; other frames
 composite with premultiplied alpha blending, buffer scale and transforms.
 The packaged `wayland` tool and `wayland-protocols` headers ship
