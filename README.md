@@ -62,9 +62,11 @@ through the same dmabuf path with FIFO pacing.  The QEMU smokes capture
 screendumps and verify the rendered desktop/window/cube pixels for vkcube and
 the triangle center/corner pixels for direct scanout, using host-visible
 native dmabuf swapchain memory so the CPU compositor and boot scanout can read
-the frames.  A fullscreen dmabuf takes the direct-scanout path through the
-gfx dmabuf import ioctl instead of the compositor canvas; other frames
-composite with premultiplied alpha blending, buffer scale and transforms.
+the frames.  Software scanout also re-latches same-buffer page flips, so CPU
+updates to the already scanned-out buffer reach the displayed framebuffer.  A
+fullscreen dmabuf takes the direct-scanout path through the gfx dmabuf import
+ioctl instead of the compositor canvas; other frames composite with
+premultiplied alpha blending, buffer scale and transforms.
 The packaged `wayland` tool and `wayland-protocols` headers ship
 `wayland-scanner` and pre-generated protocol bindings for client builds.  See
 the milestones in the design.
