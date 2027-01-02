@@ -45,6 +45,7 @@ _ZN5astia6module13make_residentEv
 _ZNK5astia2fs4file10block_sizeEv
 _ZNK5astia2fs4file10mtime_nsecEv
 _ZNK5astia2fs4file10timestampsEv
+_ZNK5astia2fs4file12max_transferEv
 _ZNK5astia2fs4file3gidEv
 _ZNK5astia2fs4file3uidEv
 _ZNK5astia2fs4file4sizeEv
@@ -54,6 +55,8 @@ _ZNK5astia2fs4file9mtime_secEv
 _Znwm
 _ZnwmRKSt9nothrow_t
 _ZSt7nothrow
+astia_task_context_get
+astia_task_context_set
 memcpy
 memset
 memmove'
